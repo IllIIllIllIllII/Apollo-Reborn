@@ -236,6 +236,8 @@ extern NSInteger sDuoFeedSidebarContent;
 extern NSInteger sDuoLandscapeLayout;
 // Post & Thread: load a link post's page as it opens (default YES), or wait for a tap.
 extern BOOL sDuoPostLinksLoadAutomatically;
+// Closed Duo uses a bottom tab bar instead of the side rail (UDKeyDuoCoverTabBar).
+extern BOOL sDuoCoverTabBar;
 // Modern sheet or Apollo's Classic popup for the subreddit quick-switcher.
 extern BOOL sSubredditSwitcherSheetEnabled;
 BOOL ApolloSupportsNativeTabBarScrollBehavior(void);
