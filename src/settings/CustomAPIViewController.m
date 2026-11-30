@@ -3158,6 +3158,49 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     });
 }
 
+// Features → iPhone Duo → Posts: how Posts lays out on the flat display
+// in landscape, and how Post & Thread opens a link post.
+- (ApolloSettingsSection *)buildDuoLandscapeSection {
+    __weak typeof(self) weakSelf = self;
+    NSArray<NSString *> *layouts = @[ @"Feed & Thread", @"Post & Thread" ];
+    ApolloSettingsRow *landscapeLayout =
+        [ApolloSettingsRow valueRowWithID:@"duo.landscapeLayout"
+                                   title:@"Landscape Layout"
+                                  detail:^NSString * { return layouts[sDuoLandscapeLayout == 1 ? 1 : 0]; }
+                                onSelect:^{
+            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"duo.landscapeLayout"],
+                @"Landscape Layout", layouts, sDuoLandscapeLayout == 1 ? 1 : 0, ^(NSInteger picked) {
+                    NSInteger layout = picked == 1 ? 1 : 0;
+                    if (sDuoLandscapeLayout == layout) return;
+                    sDuoLandscapeLayout = layout;
+                    [NSUserDefaults.standardUserDefaults setInteger:layout forKey:UDKeyDuoLandscapeLayout];
+                    [weakSelf reloadRowWithID:@"duo.landscapeLayout"];
+                    [weakSelf visibilityDidChange];
+                    ApolloDuoSplitScheduleUpdate();
+                });
+        }];
+    NSArray<NSString *> *linkLoading = @[ @"Load Automatically", @"Tap to Load" ];
+    ApolloSettingsRow *linkPosts =
+        [ApolloSettingsRow valueRowWithID:@"duo.postLinks"
+                                   title:@"Link Posts"
+                                  detail:^NSString * { return linkLoading[sDuoPostLinksLoadAutomatically ? 0 : 1]; }
+                                onSelect:^{
+            ApolloSettingsPresentPicker(weakSelf, [weakSelf cellForRowID:@"duo.postLinks"],
+                @"Link Posts", linkLoading, sDuoPostLinksLoadAutomatically ? 0 : 1, ^(NSInteger picked) {
+                    BOOL automatic = picked == 0;
+                    if (sDuoPostLinksLoadAutomatically == automatic) return;
+                    sDuoPostLinksLoadAutomatically = automatic;
+                    [NSUserDefaults.standardUserDefaults setBool:automatic forKey:UDKeyDuoPostLinksLoadAutomatically];
+                    [weakSelf reloadRowWithID:@"duo.postLinks"];
+                });
+        }];
+    linkPosts.visible = ^BOOL { return sDuoLandscapeLayout == 1; };
+
+    return [ApolloSettingsSection sectionWithTitle:@"Posts"
+                                            footer:@"With Split View on in landscape, Feed & Thread opens posts beside the feed, and Post & Thread opens a post's media or link beside its comments."
+                                              rows:@[ landscapeLayout, linkPosts ]];
+}
+
 // Features → iPhone Duo: Duo settings that have no control of their own on
 // screen. Split View, the feed layout and the divider stay on the feed.
 // This section is the landscape feed sidebar; the next is the subreddit panel.
@@ -6290,7 +6333,7 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
 @implementation ApolloDuoSettingsViewController
 - (NSString *)apollo_screenTitle { return @"iPhone Duo"; }
 - (NSArray<ApolloSettingsSection *> *)buildForm {
-    return @[ [self buildDuoSidebarSection], [self buildDuoSubredditPanelSection] ];
+    return @[ [self buildDuoLandscapeSection], [self buildDuoSidebarSection], [self buildDuoSubredditPanelSection] ];
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
