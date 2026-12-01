@@ -2046,13 +2046,23 @@ static void ApolloDuoUpdateDivider(ApolloDuoSplitHost *host) {
         host.dividerGrip = [[ApolloDuoSplitDivider alloc] initWithFrame:CGRectZero];
         __weak ApolloDuoSplitHost *weakHost = host;
         host.dividerGrip.canBegin = ^BOOL { return ApolloDuoDividerAvailable(weakHost); };
+        // The thread's navigation view spans the canvas behind the feed, so
+        // blurring it never reaches the feed.
+        host.dividerGrip.columnViews = ^NSArray<UIView *> *{
+            ApolloDuoSplitHost *strongHost = weakHost;
+            UIView *feed = strongHost.postsNavigation.viewIfLoaded;
+            UIView *thread = [strongHost.split viewControllerForColumn:UISplitViewControllerColumnSecondary].viewIfLoaded;
+            return feed && thread ? @[feed, thread] : nil;
+        };
         host.dividerGrip.changeWidth = ^(CGFloat width, BOOL commit) {
             ApolloDuoSplitHost *strongHost = weakHost;
             if (!strongHost) return;
             ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(strongHost.postsNavigation, NO);
             if (!state || state.host != strongHost) return;
-            if (commit) [NSUserDefaults.standardUserDefaults setDouble:width / MAX(1, strongHost.view.bounds.size.width)
-                                                                forKey:UDKeyDuoDividerFeedShare];
+            if (commit) {
+                [NSUserDefaults.standardUserDefaults setDouble:width / MAX(1, strongHost.view.bounds.size.width)
+                                                        forKey:UDKeyDuoDividerFeedShare];
+            }
             strongHost.dividerPreviewWidth = strongHost.dividerGrip.dragging ? @(width) : nil;
             // Before this frame's layout gives the text new bounds.
             if (strongHost.dividerGrip.dragging) {
