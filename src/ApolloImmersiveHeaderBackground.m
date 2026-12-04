@@ -11,6 +11,7 @@
 #import "ApolloCommon.h"
 #import "ApolloMemoryDiagnostics.h"
 #import "ApolloThemeRuntime.h"
+#import "ApolloThemeGradientBackground.h"
 #import "ApolloClasses.h"
 
 static CGFloat const ApolloImmersiveBackdropBlurSigma = 28.0;
@@ -334,6 +335,10 @@ static void ApolloImmersiveRequestBackdrop(UIImage *banner, void (^completion)(U
 @property(nonatomic, strong) UIView *contentContainer;
 @property(nonatomic, strong) UIImageView *backdropView;
 @property(nonatomic, strong) CAGradientLayer *veilLayer;
+// With the theme's gradient, the artwork fades out over it instead of under a
+// page-colored veil.
+@property(nonatomic, strong) ApolloThemeGradientView *themeGradientView;
+@property(nonatomic, strong) CAGradientLayer *gradientFadeMask;
 @property(nonatomic, strong) UIView *paneChromeCover;
 @property(nonatomic, strong) UIView *sharpClip;
 @property(nonatomic, strong) ApolloTopAnchoredImageView *sharpView;
@@ -459,6 +464,33 @@ static void ApolloImmersiveRequestBackdrop(UIImage *banner, void (^completion)(U
     [self setNeedsLayout];
 }
 
+- (void)syncThemeGradient {
+    BOOL wants = ApolloThemeRuntimeGradientEnabled();
+    if (wants && !self.themeGradientView) {
+        self.themeGradientView = [[ApolloThemeGradientView alloc] initWithFrame:self.bounds];
+        self.themeGradientView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self insertSubview:self.themeGradientView atIndex:0];
+        ApolloLog(@"[ImmersiveHeader] hosting theme gradient %p", self);
+    } else if (!wants && self.themeGradientView) {
+        [self.themeGradientView removeFromSuperview];
+        self.themeGradientView = nil;
+        ApolloLog(@"[ImmersiveHeader] removed theme gradient %p", self);
+    }
+    [self.themeGradientView refreshColors];
+    [self setNeedsLayout];
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) return;
+    UIScrollView *list = (UIScrollView *)self.superview;
+    BOOL isListBackground = ([list isKindOfClass:[UITableView class]] && [(UITableView *)list backgroundView] == self) ||
+                            ([list isKindOfClass:[UICollectionView class]] && [(UICollectionView *)list backgroundView] == self);
+    // Through the list, so rows already on screen clear too.
+    if (isListBackground) ApolloThemeGradientBackgroundSyncList(list);
+    else [self syncThemeGradient];
+}
+
 - (void)setContentTranslation:(CGFloat)contentTranslation {
     // A single scroll frame reaches us twice — once through the scroll view's
     // own -setContentOffset:, once through the delegate's scrollViewDidScroll:
@@ -533,7 +565,8 @@ static void ApolloImmersiveRequestBackdrop(UIImage *banner, void (^completion)(U
     CGFloat extendedHeight = MIN(self.extendedHeight, totalHeight);
     UIColor *pageColor = [self.pageColor resolvedColorWithTraitCollection:self.traitCollection];
     BOOL lightPage = ApolloColorIsLight(pageColor);
-    self.backgroundColor = pageColor;
+    BOOL showsGradient = self.themeGradientView && !self.themeGradientView.hidden;
+    self.backgroundColor = showsGradient ? UIColor.clearColor : pageColor;
     CGFloat boundary = ApolloPaneContextBottomInView(self);
     BOOL hideCover = boundary <= 0.0;
     if (self.paneChromeCover.hidden != hideCover) self.paneChromeCover.hidden = hideCover;
@@ -554,7 +587,8 @@ static void ApolloImmersiveRequestBackdrop(UIImage *banner, void (^completion)(U
     BOOL hasSharpBanner = hasArtwork && regionHeight > bannerTop;
     self.backdropView.hidden = !hasArtwork;
     self.sharpClip.hidden = !hasSharpBanner;
-    self.veilLayer.hidden = !hasArtwork;
+    self.veilLayer.hidden = !hasArtwork || showsGradient;
+    if (!showsGradient && self.contentContainer.layer.mask) self.contentContainer.layer.mask = nil;
     // No top inset means no chrome to protect; a scrim would falsely fade the banner.
     self.chromeScrimLayer.hidden = !hasArtwork || self.topInset <= 0.0;
     if (!hasArtwork) return;
@@ -669,6 +703,22 @@ static void ApolloImmersiveRequestBackdrop(UIImage *banner, void (^completion)(U
     self.veilLayer.frame = CGRectMake(0.0, 0.0, width + ambientExtension, totalHeight);
     self.veilLayer.colors = self.cachedVeilColors;
     self.veilLayer.locations = @[@0.0, @(locSeam), @(locWash), @(locDeep), @(locEnd), @1.0];
+    if (showsGradient) {
+        // The veil's stops as a mask: where it would cover the artwork with
+        // the page color, the artwork turns see-through instead.
+        if (!self.gradientFadeMask) {
+            self.gradientFadeMask = [CAGradientLayer layer];
+            self.gradientFadeMask.colors = @[(id)UIColor.whiteColor.CGColor,
+                                             (id)UIColor.whiteColor.CGColor,
+                                             (id)[UIColor.whiteColor colorWithAlphaComponent:0.40].CGColor,
+                                             (id)[UIColor.whiteColor colorWithAlphaComponent:0.12].CGColor,
+                                             (id)UIColor.clearColor.CGColor,
+                                             (id)UIColor.clearColor.CGColor];
+        }
+        self.gradientFadeMask.frame = self.veilLayer.frame;
+        self.gradientFadeMask.locations = self.veilLayer.locations;
+        if (self.contentContainer.layer.mask != self.gradientFadeMask) self.contentContainer.layer.mask = self.gradientFadeMask;
+    }
 
     CGFloat scrimHeight = MIN(totalHeight, self.topInset + 32.0);
     self.chromeScrimLayer.frame = CGRectMake(0.0, 0.0, width + ambientExtension, MAX(1.0, scrimHeight));

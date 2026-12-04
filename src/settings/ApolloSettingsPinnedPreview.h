@@ -32,6 +32,11 @@
 // A sideways scroller inside the mock, when it has one. It takes the touches
 // that land on it; the rest of the card still toggles the pin.
 @property (nonatomic, weak) UIScrollView *slidingView;
+// Optional strip along the card's bottom edge, accessoryHeight tall, that keeps
+// its own touches (a mode switch, say); the rest of the card stays the pin's
+// tap target. The contentView leaves that room free.
+@property (nonatomic, strong) UIView *accessoryView;
+@property (nonatomic) CGFloat accessoryHeight;
 @property (nonatomic, strong) UIColor *backdropColor;            // table background, shown while stuck
 @property (nonatomic, strong) UIColor *accentColor;              // filled pin glyph
 @property (nonatomic, readonly) BOOL stuck;                      // locked with rows sliding beneath

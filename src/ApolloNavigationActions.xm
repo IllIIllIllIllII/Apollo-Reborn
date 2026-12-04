@@ -114,7 +114,7 @@ UIColor *ApolloNavigationButtonAccentColor(void) {
         NSUInteger generation = ++sActionsButtonAccentGeneration;
         sActionsButtonAccent = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
             (void)generation;
-            return [(ApolloThemeAccentColor() ?: UIColor.systemBlueColor) resolvedColorWithTraitCollection:traits];
+            return [(ApolloThemeBarAccentColor() ?: UIColor.systemBlueColor) resolvedColorWithTraitCollection:traits];
         }];
     }
     return sActionsButtonAccent;

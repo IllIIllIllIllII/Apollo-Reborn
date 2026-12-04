@@ -431,6 +431,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloThemeGalleryCatalog.m \
     $(THEME_GALLERY_GEN_M) \
     $(SRC_DIR)/ApolloThemeRuntime.xm \
+    $(SRC_DIR)/ApolloThemeGradientBackground.xm \
     $(SRC_DIR)/ApolloThemeHCT.c \
     $(SRC_DIR)/ApolloThemePaletteEngine.m \
     $(SRC_DIR)/ApolloThemeAI.m \

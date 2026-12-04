@@ -48,6 +48,9 @@ void ApolloDuoTrackFold(UIWindow *window);
 /// Refresh the cached window mode without changing UIKit's tab bar.
 void ApolloDuoRailSync(void);
 
+/// Hand the side rail's tab platters the current theme accent.
+void ApolloDuoRailRefreshAccent(void);
+
 /// Moves Apollo's tab bar pan back beside the Liquid Lens after the Duo moves
 /// its bars. Defined in ApolloLiquidGlass.xm.
 void ApolloTabBarSwipeScheduleLensCheck(UITabBarController *tabBarController);

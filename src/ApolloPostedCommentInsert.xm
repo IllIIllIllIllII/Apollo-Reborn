@@ -26,6 +26,8 @@
 #import "ApolloClasses.h"
 #import "ApolloCommentsBatchAnimation.h"
 #import "ApolloNativeGiphyComment.h"
+#import "ApolloThemeGradientBackground.h"
+#import "ApolloThemeRuntime.h"
 
 @interface ASDisplayNode : NSObject
 - (BOOL)isNodeLoaded;
@@ -214,6 +216,17 @@ void ApolloCommentsRunWithAnimatedBatch(NSString *reason,
 %hook ASTableNode
 
 - (void)performBatchAnimated:(BOOL)animated updates:(void (^)(void))updates completion:(void (^)(BOOL))completion {
+    // Sliding replies overlap the text behind them on transparent rows.
+    // Texture animates the whole batch even with row animations turned off.
+    if (animated && ApolloThemeRuntimeGradientEnabled() && NSThread.isMainThread &&
+        ApolloPostedCommentTableIsCommentsList(self)) {
+        UITableView *table = (UITableView *)[self view];
+        if ([table.backgroundView isKindOfClass:ApolloThemeGradientView.class]) {
+            ApolloLog(@"[CommentsCollapse] Updating transparent comments together");
+            %orig(NO, updates, completion);
+            return;
+        }
+    }
     ApolloCommentsBatchPromotion *promotion = sApolloCommentsBatchPromotion;
     if (!promotion || animated) {
         %orig;

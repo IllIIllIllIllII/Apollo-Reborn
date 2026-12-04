@@ -56,6 +56,10 @@ static const CGFloat kApolloPinnedPreviewPinSide = 22.0;        // glyph box
 @property (nonatomic, strong) UILabel *pinCaption;
 @property (nonatomic, strong) UISelectionFeedbackGenerator *pinFeedback;
 @property (nonatomic) NSUInteger pinCaptionToken;
+// The list's own gradient continued behind the stuck block, when the list has
+// one (a custom theme's Gradient Background); nil or hidden otherwise.
+@property (nonatomic, strong) CAGradientLayer *backdropGradient;
+- (void)apollo_matchBackdropToTable:(UITableView *)table;
 // Sampled from the native header: the label's origin relative to the card's
 // resting origin (y is negative — the title sits above the card) and its size.
 @property (nonatomic) BOOL hasTitleSample;
@@ -129,6 +133,14 @@ static const CGFloat kApolloPinnedPreviewPinSide = 22.0;        // glyph box
     UIScrollView *slidingView = self.slidingView;
     if (hit != self.pinButton || !slidingView) return hit;
     return [slidingView pointInside:[self convertPoint:point toView:slidingView] withEvent:event] ? slidingView : hit;
+}
+
+- (void)setAccessoryView:(UIView *)accessoryView {
+    if (_accessoryView == accessoryView) return;
+    [_accessoryView removeFromSuperview];
+    _accessoryView = accessoryView;
+    if (accessoryView) [self.card addSubview:accessoryView]; // above the pin button
+    [self setNeedsLayout];
 }
 
 - (void)setPinned:(BOOL)pinned {
@@ -276,16 +288,55 @@ static UILabel *ApolloPinnedPreviewFindHeaderLabel(UIView *view) {
 }
 
 - (void)apollo_updateBackdrop {
-    self.backgroundColor = self.stuck
+    BOOL gradient = self.backdropGradient && !self.backdropGradient.hidden;
+    self.backgroundColor = (self.stuck && !gradient)
         ? (self.backdropColor ?: [UIColor systemGroupedBackgroundColor])
         : [UIColor clearColor];
+}
+
+// A flat backdrop over a list with a gradient behind its rows cut a band
+// across it. Draw the same gradient instead, lined up with the list's.
+- (void)apollo_matchBackdropToTable:(UITableView *)table {
+    UIView *background = table.backgroundView;
+    CAGradientLayer *source = [background.layer isKindOfClass:[CAGradientLayer class]] ? (CAGradientLayer *)background.layer : nil;
+    CGFloat height = CGRectGetHeight(self.bounds);
+    BOOL match = self.stuck && source && !background.hidden && source.colors.count >= 2 &&
+                 CGRectGetHeight(background.bounds) > 0.0 && height > 0.0;
+    BOOL wasShown = self.backdropGradient && !self.backdropGradient.hidden;
+    if (!match) {
+        if (wasShown) {
+            self.backdropGradient.hidden = YES;
+            [self apollo_updateBackdrop];
+        }
+        return;
+    }
+    if (!self.backdropGradient) {
+        self.backdropGradient = [CAGradientLayer layer];
+        [self.layer insertSublayer:self.backdropGradient atIndex:0];
+    }
+    CAGradientLayer *gradient = self.backdropGradient;
+    CGRect rect = [background convertRect:background.bounds toView:self];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    gradient.frame = self.bounds;
+    gradient.colors = source.colors;
+    gradient.locations = source.locations;
+    gradient.startPoint = CGPointMake(source.startPoint.x,
+                                      (CGRectGetMinY(rect) + source.startPoint.y * CGRectGetHeight(rect)) / height);
+    gradient.endPoint = CGPointMake(source.endPoint.x,
+                                    (CGRectGetMinY(rect) + source.endPoint.y * CGRectGetHeight(rect)) / height);
+    gradient.hidden = NO;
+    [CATransaction commit];
+    if (!wasShown) [self apollo_updateBackdrop];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect cardBounds = self.card.bounds;
     self.contentView.frame = cardBounds;
-    self.pinButton.frame = cardBounds;
+    CGFloat accessory = self.accessoryView ? MIN(MAX(self.accessoryHeight, 0.0), CGRectGetHeight(cardBounds)) : 0.0;
+    self.accessoryView.frame = CGRectMake(0, CGRectGetHeight(cardBounds) - accessory, CGRectGetWidth(cardBounds), accessory);
+    self.pinButton.frame = CGRectMake(0, 0, CGRectGetWidth(cardBounds), CGRectGetHeight(cardBounds) - accessory);
     self.pinIcon.frame = CGRectMake(CGRectGetWidth(cardBounds) - kApolloPinnedPreviewPinInset - kApolloPinnedPreviewPinSide,
                                     kApolloPinnedPreviewPinTop, kApolloPinnedPreviewPinSide, kApolloPinnedPreviewPinSide);
     [self.pinCaption sizeToFit];
@@ -524,6 +575,7 @@ void ApolloPinnedPreviewAttachHost(UITableView *table, ApolloPinnedPreviewHost *
                                            host.titleSize.width, host.titleSize.height);
     }
     if (host.stuck != stuck) host.stuck = stuck;
+    [host apollo_matchBackdropToTable:self];
 
     // Keep the host above every cell and section header/footer (UITableView
     // appends those as they scroll in, which would otherwise put them over the
@@ -535,11 +587,33 @@ void ApolloPinnedPreviewAttachHost(UITableView *table, ApolloPinnedPreviewHost *
     NSUInteger hostIndex = [subviews indexOfObjectIdenticalTo:host];
     NSMutableArray<UIView *> *content = [NSMutableArray arrayWithArray:self.visibleCells];
     NSInteger sections = self.numberOfSections;
+    // A screen's own header or footer view (a plain UIView from
+    // -viewForFooterInSection:) isn't returned by -footerViewForSection:, so
+    // also take any direct subview laid out exactly in a section's header or
+    // footer rect. Missing them drew a screen's footers over the stuck card.
+    NSMutableArray<NSValue *> *titleRects = [NSMutableArray array];
     for (NSInteger section = 0; section < sections; section++) {
         UIView *header = [self headerViewForSection:section];
         UIView *footer = [self footerViewForSection:section];
         if (header) [content addObject:header];
+        else [titleRects addObject:[NSValue valueWithCGRect:[self rectForHeaderInSection:section]]];
         if (footer) [content addObject:footer];
+        else [titleRects addObject:[NSValue valueWithCGRect:[self rectForFooterInSection:section]]];
+    }
+    for (UIView *view in subviews) {
+        if (view == host || CGRectIsEmpty(view.frame) || [view isKindOfClass:[UITableViewCell class]]) continue;
+        CGRect frame = view.frame;
+        for (NSValue *value in titleRects) {
+            CGRect rect = value.CGRectValue;
+            if (CGRectIsEmpty(rect)) continue;
+            // Custom footers can sit inset inside the rect (the inset-grouped
+            // margins), so match on the vertical extent.
+            if (fabs(CGRectGetMinY(frame) - CGRectGetMinY(rect)) < 0.5 &&
+                fabs(CGRectGetHeight(frame) - CGRectGetHeight(rect)) < 0.5) {
+                [content addObject:view];
+                break;
+            }
+        }
     }
     UIView *topContent = nil;
     NSUInteger topContentIndex = 0;
