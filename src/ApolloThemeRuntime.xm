@@ -4,6 +4,7 @@
 #import "ApolloThemeGalleryCatalog.h"
 #import "ApolloClassicBarTheme.h"
 #import "ApolloCommon.h"
+#import "ApolloDuoRail.h"
 #import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
 #import <CoreText/CoreText.h>
@@ -15,6 +16,7 @@
 
 #include <atomic>
 #import "ApolloClasses.h"
+#import "ApolloThemeGradientBackground.h"
 
 @class ASDisplayNode;
 
@@ -87,6 +89,8 @@ typedef struct {
     bool enabled;
     ApolloThemeFont fontChoices[ApolloThemeModeCount];
     bool voteArrowsAccent[ApolloThemeModeCount];
+    bool gradient[ApolloThemeModeCount];
+    uint32_t gradientEnd[ApolloThemeModeCount];
     uint32_t tokens[ApolloThemeModeCount][ApolloThemeTokenCount];
     uint64_t epoch;
 } ApolloThemeRuntimeSnapshot;
@@ -95,6 +99,8 @@ static const ApolloThemeRuntimeSnapshot kApolloThemeDefaultSnapshot = {
     false,
     { ApolloThemeFontSystem, ApolloThemeFontSystem },
     { false, false },
+    { false, false },
+    { 0, 0 },
     {},
     0,
 };
@@ -397,6 +403,7 @@ static NSAttributedString *ThemedAttributedText(NSAttributedString *text,
 // skip them.
 static const void *kApolloThemeFontPinnedKey = &kApolloThemeFontPinnedKey;
 static const void *kApolloThemeBackgroundColorPassthroughKey = &kApolloThemeBackgroundColorPassthroughKey;
+static const void *kApolloThemeTextColorPinnedKey = &kApolloThemeTextColorPinnedKey;
 static const void *kApolloThemeOriginalAttributedTextKey =
     &kApolloThemeOriginalAttributedTextKey;
 static __thread NSInteger sAttributedTextAssignmentBypass;
@@ -407,6 +414,12 @@ static __thread NSInteger sNavigationButtonTitleAssignmentBypass;
 void ApolloThemeRuntimeSetFontPinned(id view, BOOL pinned) {
     if (!view) return;
     objc_setAssociatedObject(view, kApolloThemeFontPinnedKey,
+                             pinned ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+void ApolloThemeRuntimeSetTextColorPinned(id view, BOOL pinned) {
+    if (!view) return;
+    objc_setAssociatedObject(view, kApolloThemeTextColorPinnedKey,
                              pinned ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -1182,6 +1195,7 @@ UIColor *ApolloThemeRuntimeReresolveColor(UIColor *color, UITraitCollection *tra
 }
 
 static UIColor *ThemedTextColorForSourceColor(UIColor *source, id owner, uintptr_t caller) {
+    if (owner && [objc_getAssociatedObject(owner, kApolloThemeTextColorPinnedKey) boolValue]) return source;
     if (!TextSinkMayUseTheme(owner, caller)) return source;
 
     ApolloThemeToken token;
@@ -1294,6 +1308,8 @@ void ApolloThemeRuntimeReload(void) {
         next->fontChoices[ApolloThemeModeDark] = ApolloThemeFontSystem;
         next->voteArrowsAccent[ApolloThemeModeLight] = false;
         next->voteArrowsAccent[ApolloThemeModeDark] = false;
+        next->gradient[ApolloThemeModeLight] = false;
+        next->gradient[ApolloThemeModeDark] = false;
         ApolloThemePublishSnapshot(next);
         ApolloLog(@"ThemeRuntime: reload -> INACTIVE (enabledFlag=%d crashKill=%d activeTheme=%@)",
                   store.customThemeEnabled, crashed, store.activeThemeID ?: @"(none)");
@@ -1328,6 +1344,13 @@ void ApolloThemeRuntimeReload(void) {
         NSDictionary *theme = m == ApolloThemeModeDark ? darkTheme : lightTheme;
         next->fontChoices[m] = ApolloThemeFontFromKey(theme[kApolloThemeFontKey]);
         next->voteArrowsAccent[m] = [theme[kApolloThemeVoteArrowsAccentKey] boolValue];
+        next->gradient[m] = [theme[kApolloThemeGradientBackgroundKey] boolValue];
+        uint32_t end = 0;
+        if (!ApolloThemeGradientCustomEndRGB(theme, (ApolloThemeMode)m, &end)) {
+            end = ApolloThemeGradientAutoEndRGB(next->tokens[m][ApolloThemeTokenBackground],
+                                                next->tokens[m][ApolloThemeTokenAccent]);
+        }
+        next->gradientEnd[m] = end;
     }
     next->enabled = true;
     ApolloThemePublishSnapshot(next);
@@ -1476,6 +1499,15 @@ UIColor *ApolloThemeAccentColor(void) {
     return custom ?: ApolloThemeStockAccentColor();
 }
 
+UIColor *ApolloThemeBarAccentColor(void) {
+    uint8_t raw = 0;
+    if (!ApolloThemeCurrentSnapshot()->enabled && GetLiveAppColorThemeRaw(&raw) && raw < kStockThemeCount &&
+        strcmp(kStockThemes[raw].name, "chumbus") == 0) {
+        return UIColor.clearColor;
+    }
+    return ApolloThemeAccentColor();
+}
+
 // Stock tap feedback is independent of the selected accent (#743).
 UIColor *ApolloThemeRowHighlightColor(void) {
     UIColor *custom = ApolloThemeRuntimeColor(ApolloThemeTokenRowHighlight);
@@ -1546,6 +1578,32 @@ static BOOL ApolloStockNonTintedDarkPageRGB(uint32_t *outRGB) {
     return YES;
 }
 
+static NSString *StockThemeKey(NSString *name) {
+    NSCharacterSet *drop = NSCharacterSet.alphanumericCharacterSet.invertedSet;
+    return [[name componentsSeparatedByCharactersInSet:drop] componentsJoinedByString:@""].lowercaseString;
+}
+
+BOOL ApolloThemeStockPalette(NSString *name, BOOL dark, UIColor **outBackground,
+                             UIColor **outAccent, UIColor **outLabel) {
+    if (![name isKindOfClass:NSString.class] || !name.length) return NO;
+    NSString *key = StockThemeKey(name);
+    for (uint8_t i = 0; i < kStockThemeCount; i++) {
+        if (![key isEqualToString:StockThemeKey(@(kStockThemes[i].name))]) continue;
+        uint32_t page = dark ? kStockThemes[i].pageDark : kStockThemes[i].pageLight;
+        uint32_t pureBlack = 0;
+        if (dark && !kStockThemes[i].tinted && ApolloStockNonTintedDarkPageRGB(&pureBlack)) page = pureBlack;
+        // Apollo's primary text is the same for every stock theme
+        // (kTextPaletteEntries: #000000 light, #EEEFF5 dark).
+        sBypassHook++;
+        if (outBackground) *outBackground = ApolloThemeUIColorFromRGB(page);
+        if (outAccent) *outAccent = ApolloThemeUIColorFromRGB(dark ? kStockThemes[i].dark : kStockThemes[i].light);
+        if (outLabel) *outLabel = ApolloThemeUIColorFromRGB(dark ? 0xEEEFF5 : 0x000000);
+        sBypassHook--;
+        return YES;
+    }
+    return NO;
+}
+
 // Page background ("secondaryBG") of the currently-selected stock Apollo
 // theme; nil while the custom runtime is active (donor hijack) or theme
 // unknown. Internal — external callers go through ApolloThemePageBackgroundColor().
@@ -1576,6 +1634,87 @@ static UIColor *ApolloThemeStockPageBackgroundColor(void) {
 UIColor *ApolloThemePageBackgroundColor(void) {
     UIColor *custom = ApolloThemeRuntimeColor(ApolloThemeTokenBackground);
     return custom ?: ApolloThemeStockPageBackgroundColor();
+}
+
+static ApolloThemeMode ModeForTraits(UITraitCollection *traits) {
+    return traits.userInterfaceStyle == UIUserInterfaceStyleDark ? ApolloThemeModeDark : ApolloThemeModeLight;
+}
+
+BOOL ApolloThemeRuntimeGradientEnabled(void) {
+    const ApolloThemeRuntimeSnapshot *snapshot = ApolloThemeCurrentSnapshot();
+    return snapshot->enabled && (snapshot->gradient[ApolloThemeModeLight] || snapshot->gradient[ApolloThemeModeDark]);
+}
+
+BOOL ApolloThemeRuntimeGradientColors(UITraitCollection *traits, UIColor **outTop, UIColor **outBottom) {
+    const ApolloThemeRuntimeSnapshot *snapshot = ApolloThemeCurrentSnapshot();
+    ApolloThemeMode mode = ModeForTraits(traits);
+    if (!snapshot->enabled || !snapshot->gradient[mode]) return NO;
+    if (outTop) *outTop = ApolloThemeUIColorFromRGB(snapshot->tokens[mode][ApolloThemeTokenBackground]);
+    if (outBottom) *outBottom = ApolloThemeUIColorFromRGB(snapshot->gradientEnd[mode]);
+    return YES;
+}
+
+static BOOL IsOpaqueTokenColor(UIColor *color, UITraitCollection *traits, ApolloThemeToken token) {
+    const ApolloThemeRuntimeSnapshot *snapshot = ApolloThemeCurrentSnapshot();
+    if (!snapshot->enabled || !color) return NO;
+    UIColor *resolved = traits ? [color resolvedColorWithTraitCollection:traits] : color;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (!ColorComponents(resolved, &r, &g, &b, &a) || a < 0.99) return NO;
+    uint32_t rgb = ApolloThemeRGBKeyFromComponents(r, g, b);
+    // Apollo's donor colors are static and built for one appearance, so a
+    // view can briefly hold the other appearance's color.
+    return rgb == snapshot->tokens[ApolloThemeModeLight][token] ||
+           rgb == snapshot->tokens[ApolloThemeModeDark][token];
+}
+
+BOOL ApolloThemeRuntimeIsPageColor(UIColor *color, UITraitCollection *traits) {
+    return IsOpaqueTokenColor(color, traits, ApolloThemeTokenBackground);
+}
+
+BOOL ApolloThemeRuntimeIsCardColor(UIColor *color, UITraitCollection *traits) {
+    return IsOpaqueTokenColor(color, traits, ApolloThemeTokenSecondaryBackground);
+}
+
+UIColor *ApolloThemeRuntimeTranslucentAccentMix(UIColor *color, UITraitCollection *traits) {
+    const ApolloThemeRuntimeSnapshot *snapshot = ApolloThemeCurrentSnapshot();
+    if (!snapshot->enabled || !color) return nil;
+    UIColor *resolved = traits ? [color resolvedColorWithTraitCollection:traits] : color;
+    CGFloat c[3], alpha;
+    if (!ColorComponents(resolved, &c[0], &c[1], &c[2], &alpha) || alpha < 0.99) return nil;
+    uint32_t rgb = ApolloThemeRGBKeyFromComponents(c[0], c[1], c[2]);
+    if (rgb == snapshot->tokens[ApolloThemeModeLight][ApolloThemeTokenSeparator] ||
+        rgb == snapshot->tokens[ApolloThemeModeDark][ApolloThemeTokenSeparator]) return nil;
+
+    // Texture's copy can still be in the previous appearance.
+    const ApolloThemeToken surfaces[] = { ApolloThemeTokenSecondaryBackground, ApolloThemeTokenBackground };
+    for (int mode = ApolloThemeModeLight; mode <= ApolloThemeModeDark; mode++) {
+        CGFloat accent[3];
+        ApolloThemeTokenComponents(snapshot, ApolloThemeTokenAccent, mode, &accent[0], &accent[1], &accent[2]);
+        for (ApolloThemeToken surface : surfaces) {
+            CGFloat base[3], span[3];
+            ApolloThemeTokenComponents(snapshot, surface, mode, &base[0], &base[1], &base[2]);
+            // The widest channel is least sensitive to rounding.
+            int widest = 0;
+            for (int i = 0; i < 3; i++) {
+                span[i] = accent[i] - base[i];
+                if (fabs(span[i]) > fabs(span[widest])) widest = i;
+            }
+            if (fabs(span[widest]) < 40.0 / 255.0) continue;
+            CGFloat strength = (c[widest] - base[widest]) / span[widest];
+            if (strength < 0.04 || strength > 0.35) continue;
+            BOOL matches = YES;
+            for (int i = 0; i < 3; i++) {
+                if (fabs(base[i] + strength * span[i] - c[i]) > 3.0 / 255.0) matches = NO;
+            }
+            if (!matches) continue;
+            sBypassHook++;
+            UIColor *tint = [ApolloThemeUIColorFromRGB(snapshot->tokens[mode][ApolloThemeTokenAccent])
+                             colorWithAlphaComponent:strength];
+            sBypassHook--;
+            return tint;
+        }
+    }
+    return nil;
 }
 
 // Settings labels share Apollo's stock text palette. Keep this in the theme
@@ -1680,6 +1819,64 @@ UIColor *ApolloThemeSeparatorColor(void) {
     return custom ?: ApolloThemeStockSeparatorColor();
 }
 
+static uint32_t StockMixRGB(uint32_t a, uint32_t b, double t) {
+    uint32_t out = 0;
+    for (int shift = 0; shift <= 16; shift += 8) {
+        double ca = (a >> shift) & 0xFF, cb = (b >> shift) & 0xFF;
+        out |= ((uint32_t)lround(ca + (cb - ca) * t) & 0xFF) << shift;
+    }
+    return out;
+}
+
+BOOL ApolloThemeIsActiveStockTheme(NSString *name) {
+    if (![name isKindOfClass:NSString.class] || !name.length) return NO;
+    if (ApolloThemeCurrentSnapshot()->enabled) return NO;   // the stock slot holds the donor
+    uint8_t raw = 0;
+    if (!GetLiveAppColorThemeRaw(&raw) || raw >= kStockThemeCount) return NO;
+    return [StockThemeKey(name) isEqualToString:StockThemeKey(@(kStockThemes[raw].name))];
+}
+
+NSDictionary *ApolloThemeStockThemeInput(NSString *name) {
+    if (![name isKindOfClass:NSString.class] || !name.length) return nil;
+    NSString *key = StockThemeKey(name);
+    for (uint8_t i = 0; i < kStockThemeCount; i++) {
+        if (![key isEqualToString:StockThemeKey(@(kStockThemes[i].name))]) continue;
+        BOOL tinted = kStockThemes[i].tinted;
+        BOOL pureBlack = [GroupDefaults() boolForKey:kUsePureBlackDarkModeKey];
+        NSMutableDictionary *input = [NSMutableDictionary dictionary];
+        for (int dark = 0; dark <= 1; dark++) {
+            uint32_t card = dark ? kStockThemes[i].bgDark : kStockThemes[i].bgLight;
+            uint32_t page = dark ? kStockThemes[i].pageDark : kStockThemes[i].pageLight;
+            uint32_t separator = dark ? kStockThemes[i].sepDark : kStockThemes[i].sepLight;
+            BOOL blackPage = NO;
+            if (dark && !tinted) {
+                uint32_t rgb = 0;
+                if (ApolloStockNonTintedDarkCardRGB(&rgb)) card = rgb;
+                if (ApolloStockNonTintedDarkPageRGB(&rgb)) { page = rgb; blackPage = YES; }
+                if (ApolloStockNonTintedDarkSeparatorRGB(&rgb)) separator = rgb;
+            }
+            // Apollo's text is the same for every stock theme (kTextPaletteEntries).
+            uint32_t text = dark ? (pureBlack ? 0xD0D1D6 : 0xEEEFF5) : 0x000000;
+            uint32_t muted = dark ? (pureBlack ? 0x86868A : 0x939499) : 0x999999;
+            // Raised sits between page and card everywhere but Pure Black,
+            // whose page is darker than its cards.
+            uint32_t raised = blackPage ? StockMixRGB(card, 0xFFFFFF, 0.08) : page;
+            input[dark ? @"dark" : @"light"] = @{
+                kApolloThemeInputAccent: ApolloThemeHexFromRGB(dark ? kStockThemes[i].dark : kStockThemes[i].light),
+                kApolloThemeInputCard: ApolloThemeHexFromRGB(card),
+                kApolloThemeInputBackground: ApolloThemeHexFromRGB(page),
+                kApolloThemeInputRaised: ApolloThemeHexFromRGB(raised),
+                kApolloThemeInputBars: ApolloThemeHexFromRGB(card),
+                kApolloThemeInputText: ApolloThemeHexFromRGB(text),
+                kApolloThemeInputMutedText: ApolloThemeHexFromRGB(muted),
+                kApolloThemeInputSeparator: ApolloThemeHexFromRGB(separator),
+            };
+        }
+        return input;
+    }
+    return nil;
+}
+
 void ApolloThemeRuntimeEnable(void) {
     ApolloThemeStore *store = [ApolloThemeStore shared];
     NSString *current = [GroupDefaults() stringForKey:kAppColorThemeKey];
@@ -1729,10 +1926,43 @@ static void PostThemeNotifications(void) {
     [nc postNotificationName:@"com.christianselig.CommentsColorThemeChanged" object:nil];
 }
 
-// Legacy fallback: flip each window's override style for one runloop turn to
-// drive a full trait-change cascade (re-resolves cached dynamic colours).
+// Apollo's ThemeableWindow answers every style change it is told about with a
+// full theme broadcast (each listener re-themes and reloads its table). One
+// flip tells it four times, because the setter and updateTraitsIfNeeded each
+// report both halves, so the gate lets only the first restore-direction call
+// through and Apollo repaints once, for the real style. Passing the opposite
+// half instead leaves Apollo believing that style is current. Main thread only.
+enum : uint8_t { kFlipGateOff, kFlipGateHold, kFlipGatePassOne };
+static uint8_t sFlipGate = kFlipGateOff;
+static NSUInteger sFlipGatePassed = 0, sFlipGateHeld = 0;
+
+// Flip each window's override style to drive a full trait-change cascade
+// (re-resolves cached dynamic colors). On iOS 17+ the flip and the restore
+// both apply in this turn, so no frame is drawn in the opposite style; before
+// that the restore waits a turn, and the screen flashes the other style.
 static void LegacyFlipRepaint(void) {
     NSArray<UIWindow *> *windows = ApolloAllWindows();
+    if (@available(iOS 17.0, *)) {
+        sFlipGatePassed = sFlipGateHeld = 0;
+        for (UIWindow *w in windows) {
+            UIUserInterfaceStyle saved = w.overrideUserInterfaceStyle;
+            UIUserInterfaceStyle eff = w.traitCollection.userInterfaceStyle;
+            @try {
+                sFlipGate = kFlipGateHold;
+                w.overrideUserInterfaceStyle = (eff == UIUserInterfaceStyleDark)
+                    ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+                [w updateTraitsIfNeeded];
+                sFlipGate = kFlipGatePassOne;
+                w.overrideUserInterfaceStyle = saved;
+                [w updateTraitsIfNeeded];
+            } @finally {
+                sFlipGate = kFlipGateOff;
+            }
+        }
+        ApolloLog(@"ThemeRuntime: flip told Apollo's window %lu time(s), held back %lu",
+                  (unsigned long)sFlipGatePassed, (unsigned long)sFlipGateHeld);
+        return;
+    }
     NSMutableArray<NSNumber *> *saved = [NSMutableArray array];
     for (UIWindow *w in windows) {
         [saved addObject:@(w.overrideUserInterfaceStyle)];
@@ -1747,16 +1977,28 @@ static void LegacyFlipRepaint(void) {
     });
 }
 
+// Set while a repaint is queued. Theme changes that arrive before it runs
+// (taps queued behind a slow switch) share it, since it reads the state when
+// it runs.
+static std::atomic<bool> sInvalidatePending { false };
+
 void ApolloThemeRuntimeInvalidate(void) {
     BOOL active = ApolloThemeCurrentSnapshot()->enabled;
-    BOOL legacyRepaint = sLegacyRepaint.load(std::memory_order_relaxed);
-    ApolloLog(@"ThemeRuntime: invalidate (active=%d flip=%d postNotifs=%d)", active, legacyRepaint, sPostNativeNotifications);
+    if (sInvalidatePending.exchange(true)) {
+        ApolloLog(@"ThemeRuntime: invalidate (active=%d) joins the queued repaint", active);
+        return;
+    }
+    ApolloLog(@"ThemeRuntime: invalidate (active=%d flip=%d postNotifs=%d)", active,
+              sLegacyRepaint.load(std::memory_order_relaxed), sPostNativeNotifications);
     dispatch_async(dispatch_get_main_queue(), ^{
+        sInvalidatePending.store(false);
+        BOOL legacyRepaint = sLegacyRepaint.load(std::memory_order_relaxed);
         if (sPostNativeNotifications) PostThemeNotifications();
         if (legacyRepaint) LegacyFlipRepaint();
         // Colours re-resolve via the trait cascade, but fonts on existing
         // views only change if something re-derives them — walk the windows.
         ApolloThemeRuntimeRefreshFonts();
+        ApolloThemeGradientBackgroundRefresh();
         ApolloLog(@"ThemeRuntime: invalidate applied");
     });
 }
@@ -1772,6 +2014,24 @@ void ApolloThemeRuntimeInvalidate(void) {
     sThemeManager = result;
     ApolloLog(@"ThemeRuntime: captured ThemeManager %p", result);
     return result;
+}
+%end
+%end
+
+%group ApolloThemeRuntimeFlipGate
+%hook _TtC6Apollo15ThemeableWindow
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    if (sFlipGate == kFlipGateOff) {
+        %orig;
+        return;
+    }
+    if (sFlipGate == kFlipGateHold) {
+        sFlipGateHeld++;
+        return;
+    }
+    sFlipGate = kFlipGateHold;
+    sFlipGatePassed++;
+    %orig;
 }
 %end
 %end
@@ -1793,7 +2053,7 @@ void ApolloThemeRuntimeInvalidate(void) {
         return %orig(48.0 / 255.0, 209.0 / 255.0, 88.0 / 255.0, a);
     }
     const ApolloThemeRuntimeSnapshot *snapshot = ApolloThemeCurrentSnapshot();
-    if (snapshot->enabled && !sBypassHook) {
+    if (snapshot->enabled && !sBypassHook && !ApolloThemeExactColorDepth) {
         uint32_t rgb = ApolloThemeRGBKeyFromComponents(r, g, b);
         uintptr_t caller = (uintptr_t)__builtin_return_address(0);
         ApolloThemeToken token; uint8_t mode;
@@ -1813,7 +2073,7 @@ void ApolloThemeRuntimeInvalidate(void) {
         return %orig(48.0 / 255.0, 209.0 / 255.0, 88.0 / 255.0, a);
     }
     const ApolloThemeRuntimeSnapshot *snapshot = ApolloThemeCurrentSnapshot();
-    if (snapshot->enabled && !sBypassHook) {
+    if (snapshot->enabled && !sBypassHook && !ApolloThemeExactColorDepth) {
         uint32_t rgb = ApolloThemeRGBKeyFromComponents(r, g, b);
         uintptr_t caller = (uintptr_t)__builtin_return_address(0);
         ApolloThemeToken token; uint8_t mode;
@@ -2277,15 +2537,19 @@ static UIColor *ApolloThemeClassicBarFill(UIColor *color) {
 - (void)didMoveToWindow {
     %orig;
     if (IsLiquidGlass() && self.window) {
-        UIColor *accent = ApolloThemeAccentColor();
+        UIColor *accent = ApolloThemeBarAccentColor();
         if (accent) self.tintColor = accent;
     }
 }
 
 - (void)setTintColor:(UIColor *)color {
     // Moderator pages change their navigation accent, not the selected tab's identity.
-    if (IsLiquidGlass()) color = ApolloThemeAccentColor() ?: color;
+    if (IsLiquidGlass()) color = ApolloThemeBarAccentColor() ?: color;
     %orig(color);
+    // The Duo rail's platters sit outside the bar and take no tint from it.
+    // Apollo sets this once its live theme has switched (a theme notification
+    // can arrive before that), so the rail follows the bar from here.
+    if (IsLiquidGlass()) ApolloDuoRailRefreshAccent();
 }
 
 - (void)setBarTintColor:(UIColor *)color {
@@ -2593,6 +2857,7 @@ static char kApolloNavigationDualTitleTintPinnedKey;
         }
         BOOL haveTM = objc_getClass("_TtC6Apollo12ThemeManager") != nil;
         if (haveTM) %init(ApolloThemeRuntimeManagerHook);
+        if (objc_getClass("_TtC6Apollo15ThemeableWindow")) %init(ApolloThemeRuntimeFlipGate);
         ApolloLog(@"ThemeRuntime: ctor — UIColor hooks installed, ThemeManager hook=%d", haveTM);
         // Crash kill-switch bookkeeping + initial compile.
         ApolloThemeStore *store = [ApolloThemeStore shared];

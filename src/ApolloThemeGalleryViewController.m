@@ -9,31 +9,20 @@
 #import "ApolloCommon.h"
 #import "ApolloState.h"
 
+// Apollo's own themes, read from and picked through its Apollo Themes screen
+// (ApolloThemeManagerIntegration.xm). Each entry: name, selected.
+extern NSArray<NSDictionary *> *ApolloThemeStockThemeList(void);
+extern BOOL ApolloThemeSelectStockTheme(NSString *name);
+
 static UIColor *GalleryColor(ApolloCompiledTheme *compiled, ApolloThemeToken token, ApolloThemeMode mode) {
     return ApolloThemeUIColorFromRGB([compiled rgbForToken:token mode:mode]);
 }
 
-static UIImage *GalleryRowImage(ApolloCompiledTheme *compiled, ApolloThemeMode accentMode) {
-    const CGFloat swatch = 34;
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(swatch, swatch) format:fmt];
-    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGRect swatchRect = CGRectMake(0, 0, swatch, swatch);
-        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(swatchRect, 3, 3) cornerRadius:5];
-        CGContextSaveGState(ctx.CGContext);
-        [clip addClip];
-        [GalleryColor(compiled, ApolloThemeTokenBackground, ApolloThemeModeLight) setFill];
-        UIRectFill(CGRectMake(0, 0, swatch / 2, swatch));
-        [GalleryColor(compiled, ApolloThemeTokenBackground, ApolloThemeModeDark) setFill];
-        UIRectFill(CGRectMake(swatch / 2, 0, swatch / 2, swatch));
-        CGContextRestoreGState(ctx.CGContext);
-
-        UIBezierPath *ring = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(swatchRect, 1, 1) cornerRadius:7];
-        [GalleryColor(compiled, ApolloThemeTokenAccent, accentMode) setStroke];
-        ring.lineWidth = 2.0;
-        [ring stroke];
-    }];
+// The same three circles Your Themes shows, for the appearance on screen.
+static UIImage *GalleryRowImage(ApolloCompiledTheme *compiled, ApolloThemeMode mode) {
+    return ApolloThemePaletteDotsImage(GalleryColor(compiled, ApolloThemeTokenBackground, mode),
+                                       GalleryColor(compiled, ApolloThemeTokenAccent, mode),
+                                       GalleryColor(compiled, ApolloThemeTokenLabel, mode));
 }
 
 static ApolloCompiledTheme *GalleryCompiledTheme(NSDictionary *theme) {
@@ -85,8 +74,10 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 @property (nonatomic, assign) ApolloThemeMode mode;
 @property (nonatomic, copy) ApolloThemeGalleryAction applyHandler;
 @property (nonatomic, copy) ApolloThemeGalleryAction customizeHandler;
+@property (nonatomic, copy) NSString *metaText;   // the sample's last line
 @property (nonatomic, strong) UISegmentedControl *modeControl;
 @property (nonatomic, strong) UIView *sampleView;
+@property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *bodyLabel;
 @property (nonatomic, strong) UILabel *metaLabel;
@@ -118,6 +109,7 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
     name.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
     name.adjustsFontSizeToFitWidth = YES;
     name.minimumScaleFactor = 0.8;
+    self.nameLabel = name;
 
     self.modeControl = [[UISegmentedControl alloc] initWithItems:@[@"Light", @"Dark"]];
     self.modeControl.translatesAutoresizingMaskIntoConstraints = NO;
@@ -161,12 +153,16 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 
     self.metaLabel = [UILabel new];
     self.metaLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.metaLabel.text = @"Gallery Theme";
+    self.metaLabel.text = self.metaText ?: @"Gallery Theme";
     self.metaLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
 
     UIView *separator = [UIView new];
     separator.translatesAutoresizingMaskIntoConstraints = NO;
 
+    // The colors shown are the previewed theme's, not the active one's.
+    for (UILabel *l in @[name, self.titleLabel, self.bodyLabel, self.metaLabel]) {
+        ApolloThemeRuntimeSetTextColorPinned(l, YES);
+    }
     [self.sampleView addSubview:self.titleLabel];
     [self.sampleView addSubview:self.bodyLabel];
     [self.sampleView addSubview:self.metaLabel];
@@ -241,6 +237,7 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 
     self.view.backgroundColor = background;
     self.view.tintColor = accent;
+    self.nameLabel.textColor = label;
     self.sampleView.backgroundColor = card;
     self.titleLabel.textColor = label;
     self.bodyLabel.textColor = label;
@@ -270,9 +267,19 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 
 @end
 
+// Browse Themes: Apollo's own themes, then the gallery's, under one search.
+typedef NS_ENUM(NSInteger, ApolloBrowseSection) {
+    ApolloBrowseSectionApollo,
+    ApolloBrowseSectionGallery,
+    ApolloBrowseSectionEmpty,   // the search matched nothing
+};
+
 @interface ApolloThemeGalleryViewController () <UISearchResultsUpdating>
 @property (nonatomic, copy) NSArray<NSString *> *slugs;
 @property (nonatomic, copy) NSArray<NSString *> *filteredSlugs;
+@property (nonatomic, copy) NSArray<NSDictionary *> *stockThemes;
+@property (nonatomic, copy) NSArray<NSDictionary *> *filteredStockThemes;
+@property (nonatomic, copy) NSString *query;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, ApolloCompiledTheme *> *compiledCache;
 @end
 
@@ -284,10 +291,10 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Theme Gallery";
+    self.title = @"Browse Themes";
     self.slugs = ApolloThemeGalleryAllSlugs();
-    self.filteredSlugs = self.slugs;
     self.compiledCache = [NSMutableDictionary dictionary];
+    [self applyFilter]; // Apollo's themes load in viewWillAppear
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 62.0;
 
@@ -298,6 +305,15 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
     ApolloHeaderStyleRegisterSearchBar(search.searchBar);
     self.navigationItem.searchController = search;
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    if (@available(iOS 26.0, *)) {
+        // Liquid Glass: a search button in the navigation bar that expands
+        // into the field, rather than a bar stacked under the title.
+        if (IsLiquidGlass()) {
+            self.navigationItem.preferredSearchBarPlacement = UINavigationItemSearchBarPlacementIntegratedButton;
+            self.navigationItem.searchBarPlacementAllowsExternalIntegration = NO;
+            self.navigationItem.searchBarPlacementAllowsToolbarIntegration = NO;
+        }
+    }
     self.definesPresentationContext = YES;
 
     [self applyThemeTint];
@@ -306,7 +322,56 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self applyThemeTint];
+    [self reloadStockThemes];
     [self.tableView reloadData];
+}
+
+// Apollo's list and which one is picked, read fresh: picking one elsewhere,
+// or Pure Black, changes them.
+- (void)reloadStockThemes {
+    self.stockThemes = ApolloThemeStockThemeList();
+    for (NSString *key in self.compiledCache.allKeys) {
+        if ([key hasPrefix:@"apollo:"]) [self.compiledCache removeObjectForKey:key];
+    }
+    [self applyFilter];
+}
+
+- (void)applyFilter {
+    NSString *q = self.query;
+    if (!q.length) {
+        self.filteredStockThemes = self.stockThemes;
+        self.filteredSlugs = self.slugs;
+        return;
+    }
+    NSMutableArray<NSDictionary *> *stock = [NSMutableArray array];
+    for (NSDictionary *theme in self.stockThemes) {
+        if ([theme[@"name"] rangeOfString:q options:NSCaseInsensitiveSearch].location != NSNotFound) [stock addObject:theme];
+    }
+    NSMutableArray<NSString *> *slugs = [NSMutableArray array];
+    for (NSString *slug in self.slugs) {
+        NSDictionary *theme = [self themeForSlug:slug];
+        NSString *name = theme[@"name"] ?: slug;
+        if ([name rangeOfString:q options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [slug rangeOfString:q options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            [slugs addObject:slug];
+        }
+    }
+    self.filteredStockThemes = stock;
+    self.filteredSlugs = slugs;
+}
+
+- (NSArray<NSNumber *> *)sectionKinds {
+    NSMutableArray<NSNumber *> *kinds = [NSMutableArray array];
+    if (self.filteredStockThemes.count) [kinds addObject:@(ApolloBrowseSectionApollo)];
+    if (self.filteredSlugs.count) [kinds addObject:@(ApolloBrowseSectionGallery)];
+    if (!kinds.count) [kinds addObject:@(ApolloBrowseSectionEmpty)];
+    return kinds;
+}
+
+- (ApolloBrowseSection)kindForSection:(NSInteger)section {
+    NSArray<NSNumber *> *kinds = [self sectionKinds];
+    if (section < 0 || section >= (NSInteger)kinds.count) return ApolloBrowseSectionEmpty;
+    return (ApolloBrowseSection)kinds[section].integerValue;
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -391,7 +456,7 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 }
 
 - (void)tableView:(UITableView *)tableView willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (self.filteredSlugs.count == 0) {
+    if ([self kindForSection:indexPath.section] == ApolloBrowseSectionEmpty) {
         cell.backgroundColor = [self galleryThemeColorForToken:ApolloThemeTokenSecondaryBackground
                                                        fallback:UIColor.secondarySystemGroupedBackgroundColor];
         cell.contentView.backgroundColor = cell.backgroundColor;
@@ -403,10 +468,33 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 // A plain titleForFooterInSection: string sits flush against the InsetGrouped
 // section card above it (see the same fix in ApolloThemeManagerViewController)
 // — build the footer as a padded view instead.
+- (NSString *)footerTextForSection:(NSInteger)section {
+    switch ([self kindForSection:section]) {
+        case ApolloBrowseSectionApollo:
+            // Apollo picks one theme for both appearances, so it can't fill a slot.
+            return [ApolloThemeStore shared].separateThemesEnabled
+                ? @"Apollo themes apply to both Light and Dark Mode." : nil;
+        case ApolloBrowseSectionGallery:
+            return [NSString stringWithFormat:@"%lu theme%@", (unsigned long)self.filteredSlugs.count,
+                                              self.filteredSlugs.count == 1 ? @"" : @"s"];
+        case ApolloBrowseSectionEmpty:
+            return nil;
+    }
+    return nil;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    switch ([self kindForSection:section]) {
+        case ApolloBrowseSectionApollo:  return @"Apollo Themes";
+        case ApolloBrowseSectionGallery: return @"Gallery";
+        case ApolloBrowseSectionEmpty:   return nil;
+    }
+    return nil;
+}
+
 - (UIView *)tableView:(UITableView *)tableView viewForFooterInSection:(NSInteger)section {
-    if (self.filteredSlugs.count == 0) return nil;
-    NSString *text = [NSString stringWithFormat:@"%lu theme%@", (unsigned long)self.filteredSlugs.count,
-                                                 self.filteredSlugs.count == 1 ? @"" : @"s"];
+    NSString *text = [self footerTextForSection:section];
+    if (!text.length) return nil;
 
     UILabel *label = [UILabel new];
     label.translatesAutoresizingMaskIntoConstraints = NO;
@@ -427,11 +515,30 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return self.filteredSlugs.count == 0 ? CGFLOAT_MIN : UITableViewAutomaticDimension;
+    return [self footerTextForSection:section].length ? UITableViewAutomaticDimension : CGFLOAT_MIN;
 }
 
 - (NSDictionary *)themeForSlug:(NSString *)slug {
     return ApolloThemeGalleryThemeForSlug(slug);
+}
+
+// Apollo's theme as a theme dictionary, so the preview and Copy & Edit treat
+// it like a gallery theme.
+- (NSDictionary *)stockThemeNamed:(NSString *)name {
+    NSDictionary *input = ApolloThemeStockThemeInput(name);
+    if (!input) return nil;
+    return @{ @"name": name, @"variant": @"balanced", kApolloThemeAdvancedOptionsEnabledKey: @YES, @"input": input };
+}
+
+- (ApolloCompiledTheme *)compiledForStockName:(NSString *)name {
+    NSString *key = [@"apollo:" stringByAppendingString:name];
+    ApolloCompiledTheme *compiled = self.compiledCache[key];
+    if (!compiled) {
+        NSDictionary *theme = [self stockThemeNamed:name];
+        compiled = theme ? GalleryCompiledTheme(theme) : nil;
+        if (compiled) self.compiledCache[key] = compiled;
+    }
+    return compiled;
 }
 
 - (ApolloCompiledTheme *)compiledForSlug:(NSString *)slug {
@@ -445,46 +552,58 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 }
 
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
-    NSString *q = [searchController.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (q.length == 0) {
-        self.filteredSlugs = self.slugs;
-    } else {
-        NSMutableArray *matches = [NSMutableArray array];
-        for (NSString *slug in self.slugs) {
-            NSDictionary *theme = [self themeForSlug:slug];
-            NSString *name = theme[@"name"] ?: slug;
-            if ([name rangeOfString:q options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                [slug rangeOfString:q options:NSCaseInsensitiveSearch].location != NSNotFound) {
-                [matches addObject:slug];
-            }
-        }
-        self.filteredSlugs = matches;
-    }
+    self.query = [searchController.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    [self applyFilter];
     [self.tableView reloadData];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
+    return (NSInteger)[self sectionKinds].count;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return MAX((NSInteger)self.filteredSlugs.count, 1);
+    switch ([self kindForSection:section]) {
+        case ApolloBrowseSectionApollo:  return (NSInteger)self.filteredStockThemes.count;
+        case ApolloBrowseSectionGallery: return (NSInteger)self.filteredSlugs.count;
+        case ApolloBrowseSectionEmpty:   return 1;
+    }
+    return 0;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    if (self.filteredSlugs.count == 0) {
+    // The Apollo Themes rows' text styles. UIKit's subtitle is Subheadline, which
+    // the shared settings typography keeps.
+    cell.textLabel.font = ApolloSettingsFont(UIFontTextStyleBody, cell.traitCollection);
+    cell.detailTextLabel.font = ApolloSettingsFont(UIFontTextStyleFootnote, cell.traitCollection);
+    ApolloBrowseSection kind = [self kindForSection:indexPath.section];
+    if (kind == ApolloBrowseSectionEmpty) {
         cell.textLabel.text = @"No themes found";
         cell.textLabel.textColor = UIColor.secondaryLabelColor;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+    ApolloThemeMode mode = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+        ? ApolloThemeModeDark : ApolloThemeModeLight;
+    if (kind == ApolloBrowseSectionApollo) {
+        NSDictionary *stock = self.filteredStockThemes[indexPath.row];
+        NSString *name = stock[@"name"];
+        BOOL selected = [stock[@"selected"] boolValue];
+        cell.textLabel.text = name;
+        // The circles Apollo's own picker draws (Pure Black aware).
+        UIColor *background = nil, *accent = nil, *label = nil;
+        if (ApolloThemeStockPalette(name, mode == ApolloThemeModeDark, &background, &accent, &label)) {
+            cell.imageView.image = ApolloThemePaletteDotsImage(background, accent, label);
+        }
+        cell.accessoryType = selected ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
+        [self applyThemeToCell:cell];
+        cell.accessibilityValue = selected ? @"Active" : nil;
         return cell;
     }
 
     NSString *slug = self.filteredSlugs[indexPath.row];
     NSDictionary *theme = [self themeForSlug:slug];
     ApolloCompiledTheme *compiled = [self compiledForSlug:slug];
-    ApolloThemeMode mode = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
-        ? ApolloThemeModeDark : ApolloThemeModeLight;
     ApolloThemeStore *store = [ApolloThemeStore shared];
     BOOL lightSelected = store.customThemeEnabled &&
         [store isGallerySlug:slug selectedForMode:ApolloThemeModeLight];
@@ -507,9 +626,57 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (self.filteredSlugs.count == 0) return;
-    NSString *slug = self.filteredSlugs[indexPath.row];
-    [self presentPreviewForSlug:slug];
+    switch ([self kindForSection:indexPath.section]) {
+        case ApolloBrowseSectionApollo:
+            [self presentPreviewForStockName:self.filteredStockThemes[indexPath.row][@"name"]];
+            break;
+        case ApolloBrowseSectionGallery:
+            [self presentPreviewForSlug:self.filteredSlugs[indexPath.row]];
+            break;
+        case ApolloBrowseSectionEmpty:
+            break;
+    }
+}
+
+- (void)presentPreviewForStockName:(NSString *)name {
+    NSDictionary *theme = [self stockThemeNamed:name];
+    if (!theme) {
+        ApolloLog(@"ThemeGallery: no palette for Apollo theme %@", name);
+        return;
+    }
+    ApolloThemeGalleryPreviewViewController *preview = [[ApolloThemeGalleryPreviewViewController alloc] initWithSlug:name theme:theme];
+    preview.metaText = @"Apollo Theme";
+    __weak typeof(self) weakSelf = self;
+    __weak UIViewController *weakPreview = preview;
+    preview.applyHandler = ^(NSString *n) { [weakSelf applyStockThemeNamed:n dismissing:weakPreview]; };
+    preview.customizeHandler = ^(NSString *n) { [weakSelf customizeStockThemeNamed:n dismissing:weakPreview]; };
+    [self presentViewController:preview animated:YES completion:nil];
+}
+
+// Apollo's picker saves it and turns custom themes off, as picking it there does.
+- (void)applyStockThemeNamed:(NSString *)name dismissing:(UIViewController *)presented {
+    ApolloLog(@"ThemeGallery: applying Apollo theme %@", name);
+    if (!ApolloThemeSelectStockTheme(name)) return;
+    UINotificationFeedbackGenerator *fb = [[UINotificationFeedbackGenerator alloc] init];
+    [fb notificationOccurred:UINotificationFeedbackTypeSuccess];
+    [presented dismissViewControllerAnimated:YES completion:^{
+        [self applyThemeTint];
+        [self reloadStockThemes];
+        [self.tableView reloadData];
+    }];
+}
+
+- (void)customizeStockThemeNamed:(NSString *)name dismissing:(UIViewController *)presented {
+    NSDictionary *theme = [self stockThemeNamed:name];
+    if (!theme) return;
+    ApolloLog(@"ThemeGallery: customizing Apollo theme %@", name);
+    ApolloThemeStore *store = [ApolloThemeStore shared];
+    NSString *themeID = [store createThemeNamed:name
+                                          input:theme[@"input"]
+                                        variant:ApolloThemeVariantBalanced
+                         advancedOptionsEnabled:YES
+                                     generation:@{ @"source": @"apollo", @"theme": name }];
+    [self selectCopiedThemeID:themeID replacingGallerySlug:nil dismissing:presented];
 }
 
 - (void)presentPreviewForSlug:(NSString *)slug {
@@ -560,7 +727,11 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
     ApolloThemeRuntimeEnable();
     UINotificationFeedbackGenerator *fb = [[UINotificationFeedbackGenerator alloc] init];
     [fb notificationOccurred:UINotificationFeedbackTypeSuccess];
-    [presented dismissViewControllerAnimated:YES completion:^{ [self.tableView reloadData]; }];
+    [presented dismissViewControllerAnimated:YES completion:^{
+        [self applyThemeTint];
+        [self reloadStockThemes];
+        [self.tableView reloadData];
+    }];
 }
 
 - (void)customizeGallerySlug:(NSString *)slug dismissing:(UIViewController *)presented {
@@ -573,9 +744,18 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
                                         variant:ApolloThemeVariantFromKey(theme[@"variant"])
                          advancedOptionsEnabled:[theme[kApolloThemeAdvancedOptionsEnabledKey] boolValue]
                                      generation:@{ @"source": @"gallery", @"slug": slug }];
+    [self selectCopiedThemeID:themeID replacingGallerySlug:slug dismissing:presented];
+}
+
+// Selects a fresh copy and opens it in the editor. With separate themes on it
+// takes the slots the gallery theme it came from was in, else the appearance
+// on screen.
+- (void)selectCopiedThemeID:(NSString *)themeID replacingGallerySlug:(NSString *)slug
+                 dismissing:(UIViewController *)presented {
+    ApolloThemeStore *store = [ApolloThemeStore shared];
     if (store.separateThemesEnabled) {
-        BOOL light = [store isGallerySlug:slug selectedForMode:ApolloThemeModeLight];
-        BOOL dark = [store isGallerySlug:slug selectedForMode:ApolloThemeModeDark];
+        BOOL light = slug && [store isGallerySlug:slug selectedForMode:ApolloThemeModeLight];
+        BOOL dark = slug && [store isGallerySlug:slug selectedForMode:ApolloThemeModeDark];
         if (light) [store selectCustomTheme:themeID forTarget:ApolloThemeApplyTargetLight];
         if (dark) [store selectCustomTheme:themeID forTarget:ApolloThemeApplyTargetDark];
         if (!light && !dark) {
@@ -591,6 +771,8 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
     UINotificationFeedbackGenerator *fb = [[UINotificationFeedbackGenerator alloc] init];
     [fb notificationOccurred:UINotificationFeedbackTypeSuccess];
     [presented dismissViewControllerAnimated:YES completion:^{
+        [self applyThemeTint];
+        [self reloadStockThemes];
         [self.tableView reloadData];
         ApolloThemeManagerViewController *editor = [[ApolloThemeManagerViewController alloc] initEditorForThemeID:themeID];
         [self.navigationController pushViewController:editor animated:YES];

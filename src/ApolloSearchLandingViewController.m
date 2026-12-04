@@ -1,5 +1,6 @@
 #import "ApolloSearchLandingViewController.h"
 #import "ApolloThemeRuntime.h"
+#import "ApolloThemeGradientBackground.h"
 #import "ApolloDuoSplitView.h"
 #import "ApolloDuoRail.h"
 #import "ApolloSearchLandingPreferences.h"
@@ -211,6 +212,8 @@
 @property(nonatomic, strong, readwrite) UIScrollView *scrollView;
 @property(nonatomic, strong, readwrite) UIRefreshControl *refreshControl;
 @property(nonatomic, strong) UIStackView *columns;
+// The theme's gradient behind the cards, as lists show it.
+@property(nonatomic, strong) ApolloThemeGradientView *gradientView;
 @property(nonatomic, strong) UIStackView *leadingColumn;
 @property(nonatomic, strong) UIStackView *trailingColumn;
 @property(nonatomic, copy) NSArray<NSString *> *arrangedSectionOrder;
@@ -386,7 +389,18 @@
 - (void)refreshTheme {
     if (!self.isViewLoaded) return;
     self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemGroupedBackgroundColor;
-    _scrollView.backgroundColor = self.view.backgroundColor;
+    BOOL gradient = ApolloThemeRuntimeGradientEnabled();
+    if (gradient && !self.gradientView) {
+        self.gradientView = [[ApolloThemeGradientView alloc] initWithFrame:self.view.bounds];
+        self.gradientView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self.view insertSubview:self.gradientView atIndex:0];
+    } else if (!gradient && self.gradientView) {
+        [self.gradientView removeFromSuperview];
+        self.gradientView = nil;
+    }
+    [self.gradientView refreshColors];
+    // The page color stays under it for an appearance without the gradient.
+    _scrollView.backgroundColor = self.gradientView ? UIColor.clearColor : self.view.backgroundColor;
     _refreshControl.tintColor = ApolloThemeAccentColor() ?: self.view.tintColor;
     [self.trendingSection refreshTheme];
     [self.recentSection refreshTheme];

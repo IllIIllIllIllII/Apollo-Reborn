@@ -27,6 +27,10 @@
      extendedHeight:(CGFloat)extendedHeight
            topInset:(CGFloat)topInset;
 
+// Adds or removes the theme's gradient under the artwork, for whether the
+// active theme has one. The gradient module calls it on theme changes.
+- (void)syncThemeGradient;
+
 @end
 
 FOUNDATION_EXPORT UIColor *ApolloImmersiveResolvedPageColor(UIColor *fallback,

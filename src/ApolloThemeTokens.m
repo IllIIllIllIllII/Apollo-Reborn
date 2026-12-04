@@ -28,6 +28,8 @@ NSString * const kApolloRebornThemeV1BackupKey        = @"ApolloReborn.themeV1Ba
 NSString * const kApolloThemeAdvancedOptionsEnabledKey = @"advancedEnabled";
 NSString * const kApolloThemeFontKey                    = @"font";
 NSString * const kApolloThemeVoteArrowsAccentKey        = @"voteArrowsAccent";
+NSString * const kApolloThemeGradientBackgroundKey      = @"gradientBackground";
+NSString * const kApolloThemeGradientEndKey             = @"gradientEnd";
 NSString * const kApolloThemeOriginKey                  = @"origin";
 
 NSString * const kApolloThemeOriginCreated   = @"created";
@@ -428,11 +430,16 @@ NSString *ApolloThemeHexFromRGB(uint32_t rgb) {
 }
 
 #if __has_include(<UIKit/UIKit.h>)
+__thread int ApolloThemeExactColorDepth = 0;
+
 UIColor *ApolloThemeUIColorFromRGB(uint32_t rgb) {
-    return [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
-                           green:((rgb >> 8) & 0xFF) / 255.0
-                            blue:(rgb & 0xFF) / 255.0
-                           alpha:1.0];
+    ApolloThemeExactColorDepth++;
+    UIColor *color = [UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                                     green:((rgb >> 8) & 0xFF) / 255.0
+                                      blue:(rgb & 0xFF) / 255.0
+                                     alpha:1.0];
+    ApolloThemeExactColorDepth--;
+    return color;
 }
 #endif // __has_include(<UIKit/UIKit.h>)
 
@@ -522,4 +529,34 @@ uint32_t ApolloThemeRGBFromHSL(ApolloThemeHSL hsl) {
     return ApolloThemeRGBKeyFromComponents(HSLHueChannel(p, q, h + 1.0/3.0),
                                            HSLHueChannel(p, q, h),
                                            HSLHueChannel(p, q, h - 1.0/3.0));
+}
+
+#pragma mark - Gradient background
+
+uint32_t ApolloThemeGradientAutoEndRGB(uint32_t background, uint32_t accent) {
+    // The same blend reads weaker on a dark page, so dark pages take more accent.
+    BOOL dark = ApolloThemeLuminance(background) < 0.4;
+    CGFloat t = dark ? 0.24 : 0.18;
+    CGFloat channels[3];
+    for (int i = 0; i < 3; i++) {
+        int shift = 16 - 8 * i;
+        CGFloat b = ((background >> shift) & 0xFF) / 255.0;
+        CGFloat a = ((accent >> shift) & 0xFF) / 255.0;
+        channels[i] = b + (a - b) * t;
+    }
+    uint32_t mix = ApolloThemeRGBKeyFromComponents(channels[0], channels[1], channels[2]);
+    if (ApolloThemeContrastRatio(mix, background) >= 1.08) return mix;
+    // A gray accent, or one close to the page, would leave the fade invisible.
+    ApolloThemeHSL hsl = ApolloThemeHSLFromRGB(background);
+    hsl.lightness = MAX(0.0, MIN(1.0, hsl.lightness + (dark ? 0.10 : -0.08)));
+    return ApolloThemeRGBFromHSL(hsl);
+}
+
+BOOL ApolloThemeGradientCustomEndRGB(NSDictionary *theme, ApolloThemeMode mode, uint32_t *outRGB) {
+    NSDictionary *ends = [theme isKindOfClass:[NSDictionary class]] ? theme[kApolloThemeGradientEndKey] : nil;
+    id hex = [ends isKindOfClass:[NSDictionary class]] ? ends[ApolloThemeModeKey(mode)] : nil;
+    uint32_t rgb = 0;
+    if (![hex isKindOfClass:[NSString class]] || !ApolloThemeParseHex(hex, &rgb)) return NO;
+    if (outRGB) *outRGB = rgb;
+    return YES;
 }

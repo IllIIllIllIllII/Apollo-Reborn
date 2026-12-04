@@ -2619,7 +2619,8 @@ static void ApolloFTMenuPerform(id actionController) {
     if (!controller.window || self == controller.window) return;
     // Deferred one runloop turn on purpose: ApolloThemeRuntime's repaint flips
     // EVERY window's override (ours included) and restores each from a
-    // snapshot on the next turn. Mirroring synchronously inside that loop
+    // snapshot (in the same turn on iOS 17+, the next one before that).
+    // Mirroring synchronously inside that loop
     // would be captured as the overlay's snapshot and restored as if it were
     // real, leaving the overlay dark on a light app. After the turn, the app
     // window holds its true value again and the mirror reads that.
