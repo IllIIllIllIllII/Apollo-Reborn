@@ -72,8 +72,10 @@ typedef NSDictionary *_Nullable (^ApolloThemeGalleryResolver)(NSString *slug);
 
 #pragma mark - Themes
 
-// All stored v2 theme dicts, in creation order.
+// All stored v2 theme dicts, in the user's order (new themes go last).
 - (NSArray<NSDictionary *> *)allThemes;
+// Moves a stored theme to `index` in allThemes (clamped). No-op if missing.
+- (void)moveThemeID:(NSString *)themeID toIndex:(NSUInteger)index;
 - (nullable NSDictionary *)themeWithID:(NSString *)themeID;
 
 // The stored theme id when the pointer kind is Custom, else nil. The setter is

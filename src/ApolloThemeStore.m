@@ -509,6 +509,21 @@ static ApolloThemeGalleryResolver sGalleryResolver = nil;
     return newID;
 }
 
+- (void)moveThemeID:(NSString *)themeID toIndex:(NSUInteger)index {
+    NSMutableArray *themes = [[self allThemes] mutableCopy];
+    NSUInteger from = [themes indexOfObjectPassingTest:^BOOL(NSDictionary *t, NSUInteger i, BOOL *stop) {
+        return [t isKindOfClass:[NSDictionary class]] && [t[@"id"] isEqual:themeID];
+    }];
+    if (from == NSNotFound) return;
+    NSUInteger to = MIN(index, themes.count - 1);
+    if (from == to) return;
+    NSDictionary *theme = themes[from];
+    [themes removeObjectAtIndex:from];
+    [themes insertObject:theme atIndex:to];
+    ApolloLog(@"ThemeStore: moved theme %@ from %lu to %lu", themeID, (unsigned long)from, (unsigned long)to);
+    [self setAllThemes:themes];
+}
+
 - (void)renameTheme:(NSString *)themeID to:(NSString *)name {
     NSMutableArray *themes = [[self allThemes] mutableCopy];
     NSString *unique = [self uniqueName:ClampName(name) inThemes:themes excludingID:themeID];
