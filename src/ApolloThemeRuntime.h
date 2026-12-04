@@ -39,6 +39,11 @@ UIColor *ApolloThemeRuntimeColor(ApolloThemeToken token);
 // supply their own last-resort (typically a view tint or systemBlue).
 UIColor *ApolloThemeAccentColor(void);
 
+// The accent for Liquid Glass bar chrome (selected tab, accented bar buttons).
+// Clear for stock Chumbus, whose accent is its bar color so the selected tab
+// and the bar buttons vanish; a glass pill would otherwise show them.
+UIColor *ApolloThemeBarAccentColor(void);
+
 // Independent press feedback: automatic custom tint, or Apollo's
 // original light/dark row highlight for stock themes.
 UIColor *ApolloThemeRowHighlightColor(void);
@@ -60,6 +65,12 @@ UIColor *ApolloThemePageBackgroundColor(void);
 // Mode aware). nil only if neither can be determined — callers supply their
 // own last-resort (typically UIColor.separatorColor).
 UIColor *ApolloThemeSeparatorColor(void);
+
+// Page background, accent and primary text of a stock theme for one
+// appearance, by AppColorTheme value or display name ("fieryStare" or
+// "Fiery Stare"). NO for a name that isn't a stock theme.
+BOOL ApolloThemeStockPalette(NSString *name, BOOL dark, UIColor **outBackground,
+                             UIColor **outAccent, UIColor **outLabel);
 
 // Subreddit list surfaces and text, including custom themes and both Pure Black modes.
 UIColor *ApolloThemeSubredditListBackgroundColor(void);
