@@ -170,6 +170,12 @@ extern NSString * const kApolloThemeFontKey;                    // NSString
 // `type` ivar — see ApolloThemeRuntime.xm) is replaced with the theme's
 // accent colour. Absent/NO leaves Apollo's stock vote colours untouched.
 extern NSString * const kApolloThemeVoteArrowsAccentKey;        // NSNumber (BOOL)
+// Theme-dict key: BOOL. When YES, list backgrounds fade top to bottom from the
+// Background color to the gradient end color, in both appearances.
+extern NSString * const kApolloThemeGradientBackgroundKey;      // NSNumber (BOOL)
+// Theme-dict key: {"light": hex, "dark": hex}, each optional. A mode without
+// a hex uses ApolloThemeGradientAutoEndRGB.
+extern NSString * const kApolloThemeGradientEndKey;             // NSDictionary
 
 // Theme-dict key recording where a stored theme came from. Immutable once set:
 // editing an imported theme does NOT promote it (origin is provenance, not
@@ -216,6 +222,14 @@ uint32_t ApolloThemeRGBFromHSL(ApolloThemeHSL hsl);
 CGFloat ApolloThemeClampHueDegrees(NSInteger value);
 // Shortest angular distance between two hues, in degrees [0, 180].
 CGFloat ApolloThemeHueDistance(CGFloat a, CGFloat b);
+
+#pragma mark - Gradient background
+
+// Automatic gradient end: the background blended toward the accent, or a
+// plain lightness shift when that blend would be too faint to see.
+uint32_t ApolloThemeGradientAutoEndRGB(uint32_t background, uint32_t accent);
+// The theme's custom end color for `mode`. NO when that mode is automatic.
+BOOL ApolloThemeGradientCustomEndRGB(NSDictionary *_Nullable theme, ApolloThemeMode mode, uint32_t *_Nullable outRGB);
 
 NS_ASSUME_NONNULL_END
 

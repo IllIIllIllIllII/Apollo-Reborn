@@ -26,6 +26,7 @@
 #import "ApolloCommon.h"
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
+#import "ApolloUnreadBadges.h"
 #import "UserDefaultConstants.h"
 
 #define TabBarStyleLog(fmt, ...) ApolloLog(@"[TabBarStyle] " fmt, ##__VA_ARGS__)
@@ -290,6 +291,21 @@ static void ApolloTabBarRefreshIconTint(void) {
                    ApolloTabBarCurrentIconTint() ? @"applied" : @"cleared", (unsigned long)tabBars.count);
 }
 
+// Bars keep the accent they were last handed, and a stock theme's accent is a
+// fixed color. Apollo hands nothing new when a custom theme borrows the stock
+// theme already showing (Outrun), so the bars kept the previous theme's. Hand
+// it out again after every theme change; a theme-colored Inbox badge holds its
+// fill the same way.
+static void ApolloTabBarRefreshAccent(void) {
+    UIColor *accent = ApolloThemeBarAccentColor();
+    if (accent && IsLiquidGlass()) {
+        for (UITabBar *tabBar in ApolloTabBarAllTabBars()) tabBar.tintColor = accent;
+    }
+    if (sUnreadBadgeThemeColor) {
+        [NSNotificationCenter.defaultCenter postNotificationName:ApolloUnreadBadgeStyleDidChangeNotification object:nil];
+    }
+}
+
 BOOL ApolloTabBarIconTintOwnsColor(UIColor *color) {
     return ApolloTabBarIsOurs(color);
 }
@@ -421,6 +437,7 @@ void ApolloTabBarIconTintSetEnabled(BOOL enabled) {
         dispatch_async(dispatch_get_main_queue(), ^{
             sApolloTabBarIconTint = nil;
             if (sTintInactiveTabIcons) ApolloTabBarRefreshIconTint();
+            ApolloTabBarRefreshAccent();
         });
     }];
     if (IsLiquidGlass()) {

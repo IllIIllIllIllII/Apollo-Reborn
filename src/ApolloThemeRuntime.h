@@ -39,6 +39,11 @@ UIColor *ApolloThemeRuntimeColor(ApolloThemeToken token);
 // supply their own last-resort (typically a view tint or systemBlue).
 UIColor *ApolloThemeAccentColor(void);
 
+// The accent for Liquid Glass bar chrome (selected tab, accented bar buttons).
+// Clear for stock Chumbus, whose accent is its bar color so the selected tab
+// and the bar buttons vanish; a glass pill would otherwise show them.
+UIColor *ApolloThemeBarAccentColor(void);
+
 // Independent press feedback: automatic custom tint, or Apollo's
 // original light/dark row highlight for stock themes.
 UIColor *ApolloThemeRowHighlightColor(void);
@@ -61,6 +66,12 @@ UIColor *ApolloThemePageBackgroundColor(void);
 // own last-resort (typically UIColor.separatorColor).
 UIColor *ApolloThemeSeparatorColor(void);
 
+// Page background, accent and primary text of a stock theme for one
+// appearance, by AppColorTheme value or display name ("fieryStare" or
+// "Fiery Stare"). NO for a name that isn't a stock theme.
+BOOL ApolloThemeStockPalette(NSString *name, BOOL dark, UIColor **outBackground,
+                             UIColor **outAccent, UIColor **outLabel);
+
 // Subreddit list surfaces and text, including custom themes and both Pure Black modes.
 UIColor *ApolloThemeSubredditListBackgroundColor(void);
 UIColor *ApolloThemeSubredditListHeaderBackgroundColor(void);
@@ -70,6 +81,14 @@ UIColor *ApolloThemeSubredditListSecondaryTextColor(void);
 // Native settings text colors, including custom themes and Pure Black.
 UIColor *ApolloThemeSettingsTextColor(void);
 UIColor *ApolloThemeSettingsSecondaryTextColor(void);
+
+// Gradient background. Enabled: either appearance's theme has it on. Colors:
+// the page color and the end color for `traits`' appearance; NO when that
+// appearance has no gradient. IsPageColor: `color` is the theme's page color
+// (either appearance), opaque.
+BOOL ApolloThemeRuntimeGradientEnabled(void);
+BOOL ApolloThemeRuntimeGradientColors(UITraitCollection *traits, UIColor **outTop, UIColor **outBottom);
+BOOL ApolloThemeRuntimeIsPageColor(UIColor *color, UITraitCollection *traits);
 
 // Correct a RESOLVED color that was derived from a theme token under the wrong
 // appearance (ambient resolution vs the themed window — see issue #810):

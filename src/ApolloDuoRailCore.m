@@ -521,7 +521,7 @@ static BOOL ApolloDuoRailTintPlatters(UIView *view, UIColor *accent, NSUInteger 
 
 static void ApolloDuoRailApplyAccent(UITabBarController *tabs) {
     if (!ApolloClassUITabBarItemPlatterView || !ApolloDuoRailHasVisibleSideBar()) return;
-    UIColor *accent = ApolloThemeAccentColor() ?: tabs.tabBar.tintColor;
+    UIColor *accent = ApolloThemeBarAccentColor() ?: tabs.tabBar.tintColor;
     if (!accent) return;
     // The platter lives under the tab container's floating-bar subtree only;
     // never walk the content hierarchy.
@@ -533,6 +533,13 @@ static void ApolloDuoRailApplyAccent(UITabBarController *tabs) {
             }
         }
     }
+}
+
+void ApolloDuoRailRefreshAccent(void) {
+    if (!ApolloDeviceIsDuo()) return;
+    UITabBarController *tabs = (UITabBarController *)ApolloMainTabBarController();
+    if (![tabs isKindOfClass:UITabBarController.class] || !tabs.isViewLoaded) return;
+    ApolloDuoRailApplyAccent(tabs);
 }
 
 static CGRect ApolloDuoActiveDivision(UIView *view, BOOL horizontal) {

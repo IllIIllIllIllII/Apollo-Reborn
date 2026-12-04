@@ -107,6 +107,31 @@ static NSDictionary *NormalizeInput(NSDictionary *input) {
     return result;
 }
 
+// Custom gradient end colors, valid hex only; nil when both modes are automatic.
+static NSDictionary *SanitizedGradientEnds(id raw) {
+    if (![raw isKindOfClass:[NSDictionary class]]) return nil;
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSString *mode in @[@"light", @"dark"]) {
+        id hex = raw[mode];
+        uint32_t rgb = 0;
+        if ([hex isKindOfClass:[NSString class]] && ApolloThemeParseHex(hex, &rgb)) out[mode] = ApolloThemeHexFromRGB(rgb);
+    }
+    return out.count ? out : nil;
+}
+
+// Copies the gradient settings between theme-shaped dicts, dropping anything invalid.
+static void CopyGradientSettings(NSDictionary *src, NSMutableDictionary *dst) {
+    if ([src[kApolloThemeGradientBackgroundKey] respondsToSelector:@selector(boolValue)]
+        && [src[kApolloThemeGradientBackgroundKey] boolValue]) {
+        dst[kApolloThemeGradientBackgroundKey] = @YES;
+    } else {
+        [dst removeObjectForKey:kApolloThemeGradientBackgroundKey];
+    }
+    NSDictionary *ends = SanitizedGradientEnds(src[kApolloThemeGradientEndKey]);
+    if (ends) dst[kApolloThemeGradientEndKey] = ends;
+    else [dst removeObjectForKey:kApolloThemeGradientEndKey];
+}
+
 static NSDictionary *StripAdvancedOverrides(NSDictionary *input) {
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     for (NSString *mode in @[@"light", @"dark"]) {
@@ -506,7 +531,30 @@ static ApolloThemeGalleryResolver sGalleryResolver = nil;
                        advancedOptionsEnabled:advanced
                                   generation:src[@"generation"]];
     [self setFont:ApolloThemeFontFromKey(src[kApolloThemeFontKey]) themeID:newID];
+    [self copyGradientSettingsFrom:src themeID:newID];
     return newID;
+}
+
+- (void)copyGradientSettingsFrom:(NSDictionary *)src themeID:(NSString *)themeID {
+    if (!src[kApolloThemeGradientBackgroundKey] && !src[kApolloThemeGradientEndKey]) return;
+    [self updateTheme:themeID mutations:^(NSMutableDictionary *t) {
+        CopyGradientSettings(src, t);
+    }];
+}
+
+- (void)moveThemeID:(NSString *)themeID toIndex:(NSUInteger)index {
+    NSMutableArray *themes = [[self allThemes] mutableCopy];
+    NSUInteger from = [themes indexOfObjectPassingTest:^BOOL(NSDictionary *t, NSUInteger i, BOOL *stop) {
+        return [t isKindOfClass:[NSDictionary class]] && [t[@"id"] isEqual:themeID];
+    }];
+    if (from == NSNotFound) return;
+    NSUInteger to = MIN(index, themes.count - 1);
+    if (from == to) return;
+    NSDictionary *theme = themes[from];
+    [themes removeObjectAtIndex:from];
+    [themes insertObject:theme atIndex:to];
+    ApolloLog(@"ThemeStore: moved theme %@ from %lu to %lu", themeID, (unsigned long)from, (unsigned long)to);
+    [self setAllThemes:themes];
 }
 
 - (void)renameTheme:(NSString *)themeID to:(NSString *)name {
@@ -590,6 +638,27 @@ static ApolloThemeGalleryResolver sGalleryResolver = nil;
     [self updateTheme:themeID mutations:^(NSMutableDictionary *t) {
         if (font == ApolloThemeFontSystem) [t removeObjectForKey:kApolloThemeFontKey];
         else t[kApolloThemeFontKey] = ApolloThemeFontKey(font);
+    }];
+}
+
+- (void)setGradientBackground:(BOOL)enabled themeID:(NSString *)themeID {
+    ApolloLog(@"ThemeStore: setGradientBackground %d theme=%@", enabled, themeID);
+    [self updateTheme:themeID mutations:^(NSMutableDictionary *t) {
+        if (enabled) t[kApolloThemeGradientBackgroundKey] = @YES;
+        else [t removeObjectForKey:kApolloThemeGradientBackgroundKey];
+    }];
+}
+
+- (void)setGradientEndHex:(NSString *)hex mode:(ApolloThemeMode)mode themeID:(NSString *)themeID {
+    uint32_t rgb = 0;
+    NSString *value = ([hex isKindOfClass:[NSString class]] && ApolloThemeParseHex(hex, &rgb)) ? ApolloThemeHexFromRGB(rgb) : nil;
+    ApolloLog(@"ThemeStore: setGradientEnd %@ = %@ theme=%@", ApolloThemeModeKey(mode), value ?: @"(auto)", themeID);
+    [self updateTheme:themeID mutations:^(NSMutableDictionary *t) {
+        NSMutableDictionary *ends = [SanitizedGradientEnds(t[kApolloThemeGradientEndKey]) mutableCopy] ?: [NSMutableDictionary dictionary];
+        if (value) ends[ApolloThemeModeKey(mode)] = value;
+        else [ends removeObjectForKey:ApolloThemeModeKey(mode)];
+        if (ends.count) t[kApolloThemeGradientEndKey] = ends;
+        else [t removeObjectForKey:kApolloThemeGradientEndKey];
     }];
 }
 
@@ -763,6 +832,7 @@ static ApolloThemeGalleryResolver sGalleryResolver = nil;
     portable[kApolloThemeAdvancedOptionsEnabledKey] = @(advancedEnabled);
     ApolloThemeFont font = ApolloThemeFontFromKey(theme[kApolloThemeFontKey]);
     if (font != ApolloThemeFontSystem) portable[kApolloThemeFontKey] = ApolloThemeFontKey(font);
+    CopyGradientSettings(theme, portable);
     if ([theme[@"generation"] isKindOfClass:[NSDictionary class]]) portable[@"generation"] = theme[@"generation"];
     return [NSJSONSerialization dataWithJSONObject:portable
                                            options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys
@@ -809,6 +879,7 @@ static ApolloThemeGalleryResolver sGalleryResolver = nil;
         ApolloThemeFont font = ApolloThemeFontFromKey(obj[kApolloThemeFontKey]);
         if (font != ApolloThemeFontSystem) parsed[kApolloThemeFontKey] = ApolloThemeFontKey(font);
     }
+    CopyGradientSettings(obj, parsed);
     if ([obj[@"generation"] isKindOfClass:[NSDictionary class]]) {
         parsed[@"generation"] = PlistSanitized(obj[@"generation"]); // JSON null -> NSNull would poison defaults
     }
@@ -830,6 +901,7 @@ static ApolloThemeGalleryResolver sGalleryResolver = nil;
         t[kApolloThemeOriginKey] = kApolloThemeOriginImported;
     }];
     [self setFont:ApolloThemeFontFromKey(parsed[kApolloThemeFontKey]) themeID:newID];
+    [self copyGradientSettingsFrom:parsed themeID:newID];
     return newID;
 }
 
