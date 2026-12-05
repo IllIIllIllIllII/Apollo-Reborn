@@ -784,10 +784,14 @@ static void ApolloSFAddPath(NSMutableDictionary<NSNumber *, NSMutableArray<NSInd
 
 // Measures the plain footers that are not on screen, so the pass that adopts
 // them runs now rather than one by one as each scrolls in (see "section footer
-// heights"). The measuring view is a footer the table built and
-// willDisplayFooterView: styled: same font, width and insets as every other
-// plain footer here, so only the text differs. Its label gets each text in
-// turn and is put back within this runloop turn, so none of it is drawn.
+// heights"). A footer the table built and willDisplayFooterView: styled gives
+// the font, wrapping width and padding every plain footer here shares, so only
+// the text differs: its height less its own text's, plus each other text's,
+// measured on a label of our own. The table's footer is only read. Writing
+// other texts into its label, even when the label's own text was put back
+// straight away, left the view showing the last of them once UIKit reused it
+// for another section: on Duo, back on Settings from another tab, Interface's
+// Tab Bar footer was drawn over Menus.
 // Returns YES when a footer the table sizes from the form got a new height.
 - (BOOL)apollo_sf_measureFootersAheadInTableView:(UITableView *)tableView sections:(NSInteger)sections {
     NSMutableIndexSet *pending = nil;
@@ -808,21 +812,25 @@ static void ApolloSFAddPath(NSMutableDictionary<NSNumber *, NSMutableArray<NSInd
     }
     if (!pending || !template) return NO;
 
-    UILabel *label = template.textLabel;
-    // Preserve attributed content: assigning label.text for measurement strips
-    // attachments and other attributes from the borrowed footer.
-    NSAttributedString *ownAttributedText = label.attributedText;
+    CGFloat templateHeight = [self apollo_sf_fittedHeightForFooterView:template inTableView:tableView];
+    CGFloat width = CGRectGetWidth(template.contentView.layoutMarginsGuide.layoutFrame);
+    if (templateHeight <= 0.0 || width <= 0.0) return NO;
+    UILabel *source = template.textLabel;
+    UILabel *probe = [[UILabel alloc] init];
+    probe.font = source.font;
+    probe.numberOfLines = source.numberOfLines;
+    probe.lineBreakMode = source.lineBreakMode;
+    CGFloat (^textHeight)(NSString *) = ^CGFloat(NSString *text) {
+        probe.text = text;
+        return ceil([probe sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height);
+    };
+    CGFloat padding = templateHeight - textHeight(source.text);
+
     BOOL adopted = NO;
     for (NSInteger section = 0; section < sections; section++) {
         if (![pending containsIndex:(NSUInteger)section]) continue;
         NSString *text = [self tableView:tableView titleForFooterInSection:section];
-        label.text = text;
-        // sizeThatFits: subtracts the label's baseline offsets, and UILabel
-        // reads those against its current frame: a text shorter than the frame
-        // the previous text left sits centered in it and measures short (52pt
-        // for a 96pt footer). sizeThatFits: lays the view out first, so ask.
-        [template setNeedsLayout];
-        CGFloat fitted = [self apollo_sf_fittedHeightForFooterView:template inTableView:tableView];
+        CGFloat fitted = padding + textHeight(text);
         if (fitted <= 0.0) continue;
         if (!_footerMeasuredHeights) _footerMeasuredHeights = [NSMutableDictionary dictionary];
         _footerMeasuredHeights[[self apollo_sf_footerHeightKeyForText:text inTableView:tableView]] = @(fitted);
@@ -833,9 +841,6 @@ static void ApolloSFAddPath(NSMutableDictionary<NSNumber *, NSMutableArray<NSInd
         os_log_debug(ApolloFixLog(), "[ApolloFix] [SettingsForm] footer %ld is not on screen yet — measured it ahead at %.1fpt",
                      (long)section, fitted);
     }
-    label.attributedText = ownAttributedText;
-    [template setNeedsLayout];
-    [template layoutIfNeeded];
     return adopted;
 }
 
