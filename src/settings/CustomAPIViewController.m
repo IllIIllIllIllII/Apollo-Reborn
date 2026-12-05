@@ -58,7 +58,6 @@
 #import "ApolloSubredditInfoCache.h"
 #import "ApolloBannedProfile.h"
 #import "ApolloProfileSocialLinks.h"
-#import "ApolloWhatsNew.h"           // ApolloWhatsNewPresentForDebug() — TEMPORARY debug row
 #import "UserDefaultConstants.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
@@ -1414,18 +1413,8 @@ typedef NS_ENUM(NSInteger, Tag) {
     backend.iconSystemName    = @"bell.badge.fill";              backend.iconTileColor    = [UIColor systemRedColor];
     flex.iconSystemName       = @"ant.fill";                     flex.iconTileColor       = [UIColor systemGrayColor];
     exportLogs.iconSystemName = @"square.and.arrow.up.on.square.fill"; exportLogs.iconTileColor = [UIColor systemGrayColor];
-    // TEMPORARY dev-only: presents the What's New sheet on demand, bypassing
-    // gating (never touches UDKeyLastSeenWhatsNewVersion, so it's safe to tap
-    // repeatedly). Remove this row and ApolloWhatsNewPresentForDebug() once the
-    // gated flow has shipped and this is no longer needed for testing.
-    ApolloSettingsRow *whatsNewDebug =
-        [ApolloSettingsRow buttonRowWithID:@"adv.whatsNewDebug"
-                                     title:@"🔧 What's New Debug"
-                                    action:^{ ApolloWhatsNewPresentForDebug(); }];
-    whatsNewDebug.visible = ^BOOL { return [[NSUserDefaults standardUserDefaults] boolForKey:UDKeyEnableFLEX]; };
-
     loginPersistenceDebug.iconSystemName = @"wrench.and.screwdriver.fill"; loginPersistenceDebug.iconTileColor = [UIColor systemGrayColor];
-    whatsNewDebug.iconSystemName = @"sparkles"; whatsNewDebug.iconTileColor = [UIColor systemGrayColor];
+   
 
     ApolloSettingsRow *iPadWelcomeDebug =
         [ApolloSettingsRow buttonRowWithID:@"adv.iPadWelcomeDebug"
@@ -1440,7 +1429,7 @@ typedef NS_ENUM(NSInteger, Tag) {
 
     return [ApolloSettingsSection sectionWithTitle:@"Advanced"
                                             footer:@"Notification backend, developer tools and diagnostics."
-                                              rows:@[ backend, flex, exportLogs, loginPersistenceDebug, whatsNewDebug, iPadWelcomeDebug ]];
+                                              rows:@[ backend, flex, exportLogs, loginPersistenceDebug, iPadWelcomeDebug ]];
 }
 
 - (ApolloSettingsSection *)buildDataSection {
