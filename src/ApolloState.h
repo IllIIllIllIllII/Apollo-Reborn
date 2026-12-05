@@ -41,6 +41,8 @@ extern NSString *sRecentlyVisitedSubredditsLimit;
 
 extern BOOL sBlockAnnouncements;
 extern BOOL sAutomaticBackupsEnabled;
+extern BOOL sHolidaySnowfallEnabled;
+extern BOOL sHolidaySnowCapEnabled;
 extern NSInteger sAutomaticBackupIntervalDays;
 extern NSInteger sAutomaticBackupDestination; // 0 = local, 1 = selected Files folder
 extern BOOL sShowDeletedComments;

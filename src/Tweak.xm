@@ -4282,6 +4282,8 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     NSDictionary *defaultValues = @{UDKeyBlockAnnouncements: @YES,
                                     UDKeyEnableFLEX: @NO,
                                     UDKeyAutomaticBackupsEnabled: @NO,
+                                    UDKeyHolidaySnowfallEnabled: @NO,
+                                    UDKeyHolidaySnowCapEnabled: @NO,
                                     UDKeyAutomaticBackupIntervalDays: @3,
                                     UDKeyAutomaticBackupDestination: @0,
                                     UDKeyCrashCaptureEnabled: @YES,
@@ -4469,6 +4471,8 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     NSUserDefaults *standardDefaults = [NSUserDefaults standardUserDefaults];
     [standardDefaults registerDefaults:defaultValues];
     sAutomaticBackupsEnabled = [standardDefaults boolForKey:UDKeyAutomaticBackupsEnabled];
+    sHolidaySnowfallEnabled = [standardDefaults boolForKey:UDKeyHolidaySnowfallEnabled];
+    sHolidaySnowCapEnabled = [standardDefaults boolForKey:UDKeyHolidaySnowCapEnabled];
     sAutomaticBackupIntervalDays = [standardDefaults integerForKey:UDKeyAutomaticBackupIntervalDays];
     if (![@[@1, @3, @7] containsObject:@(sAutomaticBackupIntervalDays)]) {
         sAutomaticBackupIntervalDays = 3;

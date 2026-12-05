@@ -22,6 +22,7 @@
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
 #import "ApolloDuoRail.h"
+#import "ApolloHolidaySnow.h"
 #import "ApolloDuoCompatibility.h"
 #import "ApolloDuoRailLayout.h"
 #import "ApolloDuoPaneDrag.h"
@@ -1531,6 +1532,8 @@ static BOOL ApolloDuoSafeAreaInsetsMatch(UIEdgeInsets a, UIEdgeInsets b) {
     CGFloat railTop = MAX(124, statusBottom + 16);
     self.moreButton.frame = CGRectMake(railX, railTop, 48, 48);
     self.accountsButton.frame = CGRectMake(railX, railTop + 60, 48, 48);
+    ApolloHolidaySnowSyncRailButton(self.moreButton);
+    ApolloHolidaySnowSyncRailButton(self.accountsButton);
 }
 @end
 

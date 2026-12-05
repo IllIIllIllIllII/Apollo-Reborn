@@ -39,6 +39,7 @@
 #import "ApolloPerAccountFavorites.h"
 #import "ApolloFavoritesSorting.h"
 #import "ApolloState.h"
+#import "ApolloHolidaySnow.h"
 #import "ApolloScrollToTop.h"
 #import "ApolloSessionRestoration.h"
 #import "ApolloTabBarHideStyle.h"
@@ -2429,6 +2430,24 @@ typedef NS_ENUM(NSInteger, Tag) {
     return [ApolloSettingsSection sectionWithTitle:@"Unread Badges"
                                             footer:footer
                                               rows:@[ compactTabBar, compactInbox, themeColor ]];
+}
+
+// Interface → Special: seasonal extras, off by default.
+- (ApolloSettingsSection *)buildInterfaceSpecialSection {
+    ApolloSettingsRow *snowfall =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowfall"
+                                     title:@"Snowfall"
+                                      isOn:^BOOL { return sHolidaySnowfallEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetSnowfallEnabled(sender.isOn); }];
+    ApolloSettingsRow *cap =
+        [ApolloSettingsRow switchRowWithID:@"interface.holidaySnowCap"
+                                     title:@"Snow on Tab Bar"
+                                      isOn:^BOOL { return sHolidaySnowCapEnabled; }
+                                  onToggle:^(UISwitch *sender) { ApolloHolidaySnowSetCapEnabled(sender.isOn); }];
+    return [ApolloSettingsSection
+        sectionWithTitle:@"Special"
+        footer:@"Snowfall drifts light snow across the app. It pauses for fullscreen media, Low Power Mode, and Reduce Motion. Snow on Tab Bar piles snow on top of the tabs."
+        rows:@[ snowfall, cap ]];
 }
 
 // Interface → Menus: the ••• menus' item order and visibility live on their own
@@ -6345,7 +6364,8 @@ static NSURL *ApolloWriteExportedLogFile(NSString *logs) {
               [self buildInterfaceUnreadBadgesSection],
               [self buildInterfaceDisplayNavigationSection],
               [self buildInterfaceLiquidGlassSection],
-              [self buildInterfaceMenusSection] ];
+              [self buildInterfaceMenusSection],
+              [self buildInterfaceSpecialSection] ];
 }
 @end
 
