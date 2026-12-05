@@ -13,27 +13,11 @@ static UIColor *GalleryColor(ApolloCompiledTheme *compiled, ApolloThemeToken tok
     return ApolloThemeUIColorFromRGB([compiled rgbForToken:token mode:mode]);
 }
 
-static UIImage *GalleryRowImage(ApolloCompiledTheme *compiled, ApolloThemeMode accentMode) {
-    const CGFloat swatch = 34;
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(swatch, swatch) format:fmt];
-    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGRect swatchRect = CGRectMake(0, 0, swatch, swatch);
-        UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(swatchRect, 3, 3) cornerRadius:5];
-        CGContextSaveGState(ctx.CGContext);
-        [clip addClip];
-        [GalleryColor(compiled, ApolloThemeTokenBackground, ApolloThemeModeLight) setFill];
-        UIRectFill(CGRectMake(0, 0, swatch / 2, swatch));
-        [GalleryColor(compiled, ApolloThemeTokenBackground, ApolloThemeModeDark) setFill];
-        UIRectFill(CGRectMake(swatch / 2, 0, swatch / 2, swatch));
-        CGContextRestoreGState(ctx.CGContext);
-
-        UIBezierPath *ring = [UIBezierPath bezierPathWithRoundedRect:CGRectInset(swatchRect, 1, 1) cornerRadius:7];
-        [GalleryColor(compiled, ApolloThemeTokenAccent, accentMode) setStroke];
-        ring.lineWidth = 2.0;
-        [ring stroke];
-    }];
+// The same three circles Your Themes shows, for the appearance on screen.
+static UIImage *GalleryRowImage(ApolloCompiledTheme *compiled, ApolloThemeMode mode) {
+    return ApolloThemePaletteDotsImage(GalleryColor(compiled, ApolloThemeTokenBackground, mode),
+                                       GalleryColor(compiled, ApolloThemeTokenAccent, mode),
+                                       GalleryColor(compiled, ApolloThemeTokenLabel, mode));
 }
 
 static ApolloCompiledTheme *GalleryCompiledTheme(NSDictionary *theme) {
@@ -298,6 +282,15 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
     ApolloHeaderStyleRegisterSearchBar(search.searchBar);
     self.navigationItem.searchController = search;
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    if (@available(iOS 26.0, *)) {
+        // Liquid Glass: a search button in the navigation bar that expands
+        // into the field, rather than a bar stacked under the title.
+        if (IsLiquidGlass()) {
+            self.navigationItem.preferredSearchBarPlacement = UINavigationItemSearchBarPlacementIntegratedButton;
+            self.navigationItem.searchBarPlacementAllowsExternalIntegration = NO;
+            self.navigationItem.searchBarPlacementAllowsToolbarIntegration = NO;
+        }
+    }
     self.definesPresentationContext = YES;
 
     [self applyThemeTint];
@@ -473,6 +466,10 @@ typedef void (^ApolloThemeGalleryAction)(NSString *slug);
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    // The Apollo Themes rows' text styles. UIKit's subtitle is Subheadline, which
+    // the shared settings typography keeps.
+    cell.textLabel.font = ApolloSettingsFont(UIFontTextStyleBody, cell.traitCollection);
+    cell.detailTextLabel.font = ApolloSettingsFont(UIFontTextStyleFootnote, cell.traitCollection);
     if (self.filteredSlugs.count == 0) {
         cell.textLabel.text = @"No themes found";
         cell.textLabel.textColor = UIColor.secondaryLabelColor;

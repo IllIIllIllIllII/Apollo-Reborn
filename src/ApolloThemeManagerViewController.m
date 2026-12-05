@@ -48,11 +48,23 @@
 @end
 
 extern BOOL ApolloThemeOpenNativeThemePickerFromHub(UIViewController *hub);
-extern BOOL ApolloThemeOpenNativeLightDarkFromHub(UIViewController *hub);
-extern BOOL ApolloThemeOpenNativeCommentsThemeFromHub(UIViewController *hub);
-extern UITableViewCell *ApolloThemeAppAppearanceCell(UIViewController *host, UIColor *textColor, UIColor *secondaryColor);
+extern UIMenu *ApolloThemeCommentsThemeMenu(UIViewController *host, void (^didPick)(void));
+extern UITableViewCell *ApolloThemeAppAppearanceCell(UIViewController *host, UIColor *textColor,
+                                                     UIColor *secondaryColor, void (^didChange)(void));
+extern BOOL ApolloThemeQuickSwitchAvailable(void);
+extern BOOL ApolloThemeQuickSwitchEnabled(void);
+extern void ApolloThemeSetQuickSwitchEnabled(BOOL enabled);
+extern NSArray<NSDictionary *> *ApolloThemeDarkModeOptions(void);
+extern void ApolloThemeSetDarkModeOption(NSString *title, BOOL on);
 
 static NSString * const kApolloThemeManagerMigrationNoteShownKey = @"ApolloThemeManagerMigrationNoteShown.v1";
+
+// Symbols for Apollo's Dark Mode rows, matched on its titles.
+static NSString *DarkModeOptionSymbol(NSString *title) {
+    if ([title rangeOfString:@"PURER"].location != NSNotFound) return @"moon.stars.fill";
+    if ([title rangeOfString:@"Smear" options:NSCaseInsensitiveSearch].location != NSNotFound) return @"scribble.variable";
+    return @"moon.fill";
+}
 
 // ---------------------------------------------------------------------------
 // Small swatch helper
@@ -356,13 +368,12 @@ typedef void (^ApolloThemeFontSelectionHandler)(ApolloThemeFont font);
 // following the window's style.
 @property (nonatomic, assign) BOOL previewModeChosen;
 // Drag-to-reorder of Your Themes, built like the account switcher's: the
-// lifted row (wrapper = shadow, background fill, snapshot, live outline), its
+// lifted row (wrapper = shadow, background fill, snapshot), its
 // live order and slot, and the press that drives it.
 @property (nonatomic, strong) UILongPressGestureRecognizer *reorderGesture;
 @property (nonatomic, strong) UIView *reorderWrapper;
 @property (nonatomic, strong) UIView *reorderBackground;
 @property (nonatomic, strong) UIView *reorderSnapshot;
-@property (nonatomic, strong) UIView *reorderRing;
 @property (nonatomic, copy) NSArray<NSDictionary *> *reorderThemes;
 @property (nonatomic, strong) NSIndexPath *reorderHiddenPath;
 @property (nonatomic, assign) NSInteger reorderSection;
@@ -389,6 +400,10 @@ typedef void (^ApolloThemeFontSelectionHandler)(ApolloThemeFont font);
 @property (nonatomic, copy) NSDictionary<NSString *, NSNumber *> *frozenThemeRowHeights;
 @property (nonatomic) NSInteger frozenThemeSection;
 @property (nonatomic, assign) UIEdgeInsets savedHeightEstimates; // row, header, footer
+// Apollo's Dark Mode rows (title, on), read when the page appears.
+@property (nonatomic, copy) NSArray<NSDictionary *> *darkModeOptions;
+// One view, so a Quick Switch change can fill or clear it in place.
+@property (nonatomic, strong) UIView *appearanceFooter;
 @end
 
 // List mode:   Current (slot cards) | Separate switch | Preview | Themes | Browse | Appearance | Options
@@ -396,8 +411,9 @@ typedef void (^ApolloThemeFontSelectionHandler)(ApolloThemeFont font);
 //              5 Generate | 6 Preview | 7 Share | 8 Apply | 9 Delete
 //              5 Generate | 6 Preview | 7 Apply | 8 Delete
 enum { HSCurrent, HSSeparate, HSPreview, HSMyThemes, HSBrowse, HSAppearance, HSOptions, HSCount };
-// The navigation-button row exists only on Liquid Glass, where buttons are neutral.
-enum { HSOptionsLightDark, HSOptionsCommentsTheme, HSOptionsTabIconTint, HSOptionsNavButtonAccent };
+// The navigation-button row exists only on Liquid Glass, where buttons are
+// neutral. Apollo's Dark Mode rows follow the last of these.
+enum { HSOptionsCommentsTheme, HSOptionsTabIconTint, HSOptionsNavButtonAccent };
 enum { ESName, ESVariant, ESColors, ESAdvanced, ESFont, ESGenerate, ESPreview, ESShare, ESApply, ESDelete, ESCount };
 
 @implementation ApolloThemeManagerViewController
@@ -570,6 +586,39 @@ static NSString *SpacedThemeName(NSString *raw) {
     return raw.capitalizedString;
 }
 
+static const NSInteger kPopUpChevronTag = 0x7EAF;
+
+// Comments Theme opens Apollo's comments themes as a menu over the whole row.
+- (void)attachCommentsThemeMenuToCell:(UITableViewCell *)cell {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    button.frame = cell.bounds;
+    button.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    __weak typeof(self) weakSelf = self;
+    button.menu = ApolloThemeCommentsThemeMenu(self, ^{ [weakSelf refreshCommentsThemeRow]; });
+    button.showsMenuAsPrimaryAction = YES;
+    button.accessibilityLabel = cell.textLabel.text;
+    button.accessibilityValue = cell.detailTextLabel.text;
+    [cell addSubview:button];
+    cell.isAccessibilityElement = NO;
+    cell.accessibilityElements = @[button];
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:13.0
+                                                                                         weight:UIImageSymbolWeightSemibold];
+    UIImageView *chevron = [[UIImageView alloc] initWithImage:
+        [UIImage systemImageNamed:@"chevron.up.chevron.down" withConfiguration:config]];
+    chevron.tag = kPopUpChevronTag;
+    cell.accessoryView = chevron;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+}
+
+- (void)refreshCommentsThemeRow {
+    UITableViewCell *cell = self.listCellCache[[NSIndexPath indexPathForRow:HSOptionsCommentsTheme inSection:HSOptions]];
+    if (!cell) return;
+    NSString *detail = [self commentsThemeDetail];
+    cell.detailTextLabel.text = detail;
+    ((UIView *)cell.accessibilityElements.firstObject).accessibilityValue = detail;
+    [cell setNeedsLayout];
+}
+
 - (NSString *)galleryBrowseDetail {
     ApolloThemeStore *store = [self store];
     if (store.activeSelectionKind == ApolloThemeSelectionGallery) {
@@ -686,6 +735,8 @@ static NSString *SpacedThemeName(NSString *raw) {
     cell.textLabel.textColor = label;
     cell.detailTextLabel.textColor = secondary;
     if (cell.accessoryView) cell.accessoryView.tintColor = accent;
+    // A pop-up row's chevron stays secondary, like the system's.
+    if (cell.accessoryView.tag == kPopUpChevronTag) cell.accessoryView.tintColor = secondary;
     cell.selectedBackgroundView = nil;
 
     if (!self.editingThemeID && ip.section == HSMyThemes && ![self isEmptyStateRow:ip]) {
@@ -750,6 +801,7 @@ static NSString *SpacedThemeName(NSString *raw) {
     [super viewWillAppear:animated];
     // Generate with AI follows the on-device model's availability.
     if (!self.editingThemeID) self.navigationItem.rightBarButtonItem.menu = [self addThemeMenu];
+    self.darkModeOptions = nil;
     [self applyThemeTint];
     [self recompilePreview];
     [self.tableView reloadData];
@@ -790,8 +842,8 @@ static NSString *SpacedThemeName(NSString *raw) {
         previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
         self.previewMode = CurrentAppearanceMode(self.traitCollection);
     }
+    // Compiled themes hold both modes, so the compile cache stays warm here.
     [self applyThemeTint];
-    [self recompilePreview];
     [self.tableView reloadData];
 }
 
@@ -843,11 +895,20 @@ static NSString *SpacedThemeName(NSString *raw) {
         case HSSeparate: return 1;
         case HSPreview:  return 1;
         case HSBrowse:   return 2;
-        case HSAppearance: return 1;
+        case HSAppearance: return ApolloThemeQuickSwitchAvailable() ? 2 : 1;
         case HSMyThemes: return MAX((NSInteger)[self myThemes].count, 1);
-        case HSOptions:  return IsLiquidGlass() ? 4 : 3;
+        case HSOptions:  return [self fixedOptionsRowCount] + (NSInteger)[self darkModeRows].count;
     }
     return 0;
+}
+
+- (NSInteger)fixedOptionsRowCount {
+    return IsLiquidGlass() ? 3 : 2;
+}
+
+- (NSArray<NSDictionary *> *)darkModeRows {
+    if (!_darkModeOptions) _darkModeOptions = [ApolloThemeDarkModeOptions() copy] ?: @[];
+    return _darkModeOptions;
 }
 
 // The Themes section keeps one placeholder row while the list is empty.
@@ -899,6 +960,10 @@ static const NSInteger kFrozenFooterRow = NSIntegerMax - 1;
         return @"Tap a card to choose which appearance the preview shows and your theme taps apply to.";
     if (!self.editingThemeID && [self listSectionKind:section] == HSMyThemes && [self myThemes].count)
         return @"Touch and hold a theme to rename, duplicate, export, or delete it.";
+    if (!self.editingThemeID && [self listSectionKind:section] == HSAppearance && ApolloThemeQuickSwitchAvailable())
+        return @"If enabled, at any time long-press the top navigation bar to quickly toggle themes.";
+    if (!self.editingThemeID && [self listSectionKind:section] == HSOptions && [self darkModeRows].count)
+        return @"Pure Black affects Apollo themes only. Custom themes set their own dark background.";
     return nil;
 }
 
@@ -908,23 +973,29 @@ static const NSInteger kFrozenFooterRow = NSIntegerMax - 1;
 // rather than a string with a leading newline standing in for spacing.
 - (UIView *)tableView:(UITableView *)tv viewForFooterInSection:(NSInteger)section {
     NSString *text = [self footerTextForSection:section];
-    if (!text.length) return nil;
+    BOOL appearance = !self.editingThemeID && [self listSectionKind:section] == HSAppearance;
+    if (!text.length && !appearance) return nil;
 
-    UILabel *label = [UILabel new];
-    label.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *container = appearance ? self.appearanceFooter : nil;
+    UILabel *label = container.subviews.firstObject;
+    if (!container) {
+        label = [UILabel new];
+        label.translatesAutoresizingMaskIntoConstraints = NO;
+        label.numberOfLines = 0;
+        container = [UIView new];
+        container.clipsToBounds = YES; // collapsed while Quick Switch is hidden
+        [container addSubview:label];
+        [NSLayoutConstraint activateConstraints:@[
+            [label.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:20.0],
+            [label.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-20.0],
+            [label.topAnchor constraintEqualToAnchor:container.topAnchor constant:12.0],
+            [label.bottomAnchor constraintEqualToAnchor:container.bottomAnchor constant:-8.0],
+        ]];
+        if (appearance) self.appearanceFooter = container;
+    }
     label.text = text;
-    label.numberOfLines = 0;
     label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     label.textColor = [self themeColorForToken:ApolloThemeTokenSecondaryLabel fallback:UIColor.secondaryLabelColor];
-
-    UIView *container = [UIView new];
-    [container addSubview:label];
-    [NSLayoutConstraint activateConstraints:@[
-        [label.leadingAnchor constraintEqualToAnchor:container.leadingAnchor constant:20.0],
-        [label.trailingAnchor constraintEqualToAnchor:container.trailingAnchor constant:-20.0],
-        [label.topAnchor constraintEqualToAnchor:container.topAnchor constant:12.0],
-        [label.bottomAnchor constraintEqualToAnchor:container.bottomAnchor constant:-8.0],
-    ]];
     return container;
 }
 
@@ -932,8 +1003,8 @@ static const NSInteger kFrozenFooterRow = NSIntegerMax - 1;
     NSNumber *frozen = self.frozenHeights[[NSIndexPath indexPathForRow:kFrozenFooterRow inSection:section]];
     // A grouped table reads 0 as "use the default".
     if (frozen) return MAX(frozen.doubleValue, CGFLOAT_MIN);
+    if (![self footerTextForSection:section].length) return CGFLOAT_MIN;
     UIView *footer = [self tableView:tv viewForFooterInSection:section];
-    if (!footer) return CGFLOAT_MIN;
     // Measured at the width it's shown at. Self-sized, a footer view is
     // measured at the table's full width but laid out between the section
     // margins, which on the Duo's cover include the rail, so a footer that
@@ -1124,9 +1195,22 @@ static const NSInteger kFrozenFooterRow = NSIntegerMax - 1;
     }
     if (ip.section == HSPreview) return [self listPreviewCell];
     if (ip.section == HSAppearance) {
+        if (ip.row == 1) {
+            UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+            cell.textLabel.text = @"Enable Quick Switch";
+            cell.imageView.image = [UIImage systemImageNamed:@"arrow.triangle.2.circlepath"];
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = ApolloThemeQuickSwitchEnabled();
+            [sw addTarget:self action:@selector(quickSwitchSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            return cell;
+        }
+        __weak __typeof__(self) weakSelf = self;
         return ApolloThemeAppAppearanceCell(self,
             [self themeColorForToken:ApolloThemeTokenLabel fallback:UIColor.labelColor],
-            [self themeColorForToken:ApolloThemeTokenSecondaryLabel fallback:UIColor.secondaryLabelColor]);
+            [self themeColorForToken:ApolloThemeTokenSecondaryLabel fallback:UIColor.secondaryLabelColor],
+            ^{ [weakSelf appAppearanceDidChange]; });
     }
     if (ip.section == HSBrowse) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
@@ -1144,6 +1228,20 @@ static const NSInteger kFrozenFooterRow = NSIntegerMax - 1;
     }
     if (ip.section == HSOptions) {
         UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        NSInteger darkIndex = ip.row - [self fixedOptionsRowCount];
+        if (darkIndex >= 0) {
+            NSArray<NSDictionary *> *rows = [self darkModeRows];
+            if (darkIndex >= (NSInteger)rows.count) return cell;
+            NSString *title = rows[darkIndex][@"title"];
+            cell.textLabel.text = title;
+            cell.imageView.image = [UIImage systemImageNamed:DarkModeOptionSymbol(title)];
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = [rows[darkIndex][@"on"] boolValue];
+            [sw addTarget:self action:@selector(darkModeSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            return cell;
+        }
         if (ip.row == HSOptionsNavButtonAccent) {
             cell.textLabel.text = @"Accent Navigation Buttons";
             cell.imageView.image = [UIImage systemImageNamed:@"hand.tap"];
@@ -1164,17 +1262,14 @@ static const NSInteger kFrozenFooterRow = NSIntegerMax - 1;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
             return cell;
         }
-        if (ip.row == HSOptionsLightDark) {
-            cell.textLabel.text = @"Light/Dark Mode";
-            cell.imageView.image = [UIImage systemImageNamed:@"circle.lefthalf.filled"];
-        } else {
+        if (ip.row == HSOptionsCommentsTheme) {
             cell.textLabel.text = @"Comments Theme";
             cell.detailTextLabel.text = [self commentsThemeDetail];
             cell.detailTextLabel.adjustsFontSizeToFitWidth = YES;
             cell.detailTextLabel.minimumScaleFactor = 0.8;
             cell.imageView.image = [UIImage systemImageNamed:@"text.bubble"];
+            [self attachCommentsThemeMenuToCell:cell];
         }
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
     if (ip.section == HSMyThemes) {
@@ -1240,14 +1335,7 @@ static const NSInteger kFrozenFooterRow = NSIntegerMax - 1;
             CGSize sz = [stack systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
             stack.frame = CGRectMake(0, 0, sz.width, MAX(sz.height, 32.0));
             cell.accessoryView = stack;
-
-            // The theme on the selected card (or the one active theme) gets the
-            // card's border too.
-            BOOL outlined = store.separateThemesEnabled
-                ? (self.previewMode == ApolloThemeModeDark ? darkSelected : lightSelected)
-                : active;
             NSInteger count = (NSInteger)[self myThemes].count;
-            if (outlined) [self addSelectionOutlineToCell:cell row:ip.row count:count];
             cell.accessibilityCustomActions = [self moveActionsForThemeID:themeID row:ip.row count:count];
             return cell;
         }
@@ -1258,27 +1346,6 @@ static const NSInteger kFrozenFooterRow = NSIntegerMax - 1;
 
 #pragma mark - List: theme row extras
 
-static const NSInteger kThemeSelectionRingTag = 0x7EAE;
-
-// Rounds a selection ring where its row sits at an end of the section.
-static void ApplyThemeRingCorners(UIView *ring, NSInteger row, NSInteger count, CGFloat radius) {
-    CACornerMask corners = 0;
-    if (row == 0) corners |= kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
-    if (row == count - 1) corners |= kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner;
-    ring.layer.cornerRadius = radius;
-    ring.layer.maskedCorners = corners;
-}
-
-static UIView *ThemeSelectionRing(CGRect frame, CGColorRef color) {
-    UIView *ring = [[UIView alloc] initWithFrame:frame];
-    ring.userInteractionEnabled = NO;
-    ring.tag = kThemeSelectionRingTag;
-    ring.layer.borderWidth = 2.0;
-    ring.layer.borderColor = color;
-    ring.layer.cornerCurve = kCACornerCurveContinuous;
-    return ring;
-}
-
 // Clips a lifted row's layer to the card shape of the slot it's over.
 static void SetThemeCardMask(UIView *view, CGRect frame, CACornerMask corners, CGFloat radius) {
     UIView *mask = view.maskView ?: [UIView new];
@@ -1288,16 +1355,6 @@ static void SetThemeCardMask(UIView *view, CGRect frame, CACornerMask corners, C
     mask.layer.maskedCorners = corners;
     mask.layer.cornerCurve = kCACornerCurveContinuous;
     view.maskView = mask;
-}
-
-// The theme behind the selected card gets the card's accent border, following
-// the section's rounded corners on the first and last rows.
-- (void)addSelectionOutlineToCell:(UITableViewCell *)cell row:(NSInteger)row count:(NSInteger)count {
-    UIColor *accent = [[self themeAccentColor] resolvedColorWithTraitCollection:self.traitCollection];
-    UIView *ring = ThemeSelectionRing(cell.bounds, accent.CGColor);
-    ring.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    ApplyThemeRingCorners(ring, row, count, ApolloPinnedPreviewSectionCornerRadius(self.tableView));
-    [cell addSubview:ring];
 }
 
 // The account switcher's handle. The table's reorder press starts on it.
@@ -1415,12 +1472,7 @@ static void SetThemeCardMask(UIView *view, CGRect frame, CACornerMask corners, C
     [self freezeTableGeometryForSection:ip.section anchor:ip];
     point.y += tv.contentOffset.y - offsetBefore;
     UITableViewCell *cell = [tv cellForRowAtIndexPath:ip];
-    // The selection ring is drawn live on the lifted row (its corners follow
-    // the slot), so it's kept out of the snapshot.
-    UIView *cellRing = [cell viewWithTag:kThemeSelectionRingTag];
-    cellRing.hidden = YES;
-    UIView *snapshot = [cell snapshotViewAfterScreenUpdates:(cellRing != nil)];
-    cellRing.hidden = NO;
+    UIView *snapshot = [cell snapshotViewAfterScreenUpdates:NO];
     if (!cell || !snapshot) {
         [self thawTableGeometryKeepingRowAtIndexPath:ip];
         return;
@@ -1452,17 +1504,11 @@ static void SetThemeCardMask(UIView *view, CGRect frame, CACornerMask corners, C
     snapshot.frame = wrapper.bounds;
     snapshot.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [wrapper addSubview:snapshot];
-    UIView *ring = nil;
-    if (cellRing) {
-        ring = ThemeSelectionRing(cardFrame, cellRing.layer.borderColor);
-        [wrapper addSubview:ring];
-    }
     [tv addSubview:wrapper];
 
     self.reorderWrapper = wrapper;
     self.reorderBackground = background;
     self.reorderSnapshot = snapshot;
-    self.reorderRing = ring;
     self.reorderThemes = [self myThemes];
     self.reorderSection = ip.section;
     self.reorderOriginalRow = ip.row;
@@ -1506,25 +1552,20 @@ static void SetThemeCardMask(UIView *view, CGRect frame, CACornerMask corners, C
     [CATransaction setDisableActions:YES];
     SetThemeCardMask(self.reorderSnapshot, cardFrame, corners, radius);
     SetThemeCardMask(self.reorderBackground, self.reorderBackground.bounds, corners, radius);
-    if (self.reorderRing) ApplyThemeRingCorners(self.reorderRing, row, count, radius);
     wrapper.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:cardFrame
                                                       byRoundingCorners:rectCorners
                                                             cornerRadii:CGSizeMake(radius, radius)].CGPath;
     [CATransaction commit];
 }
 
-// Moved rows keep their position-dependent parts in step: the outline's
-// rounded corners and VoiceOver's Move Up/Down.
+// Moved rows keep VoiceOver's Move Up/Down in step with their position.
 - (void)refreshVisibleThemeRows {
     UITableView *tv = self.tableView;
     NSArray<NSDictionary *> *themes = [self myThemes];
     NSInteger count = (NSInteger)themes.count;
-    CGFloat radius = ApolloPinnedPreviewSectionCornerRadius(tv);
     for (NSIndexPath *ip in tv.indexPathsForVisibleRows) {
         if (ip.section != self.reorderSection || ip.row >= count) continue;
         UITableViewCell *cell = [tv cellForRowAtIndexPath:ip];
-        UIView *ring = [cell viewWithTag:kThemeSelectionRingTag];
-        if (ring) ApplyThemeRingCorners(ring, ip.row, count, radius);
         cell.accessibilityCustomActions = [self moveActionsForThemeID:themes[ip.row][@"id"] row:ip.row count:count];
     }
 }
@@ -1683,10 +1724,8 @@ static void SetThemeCardMask(UIView *view, CGRect frame, CACornerMask corners, C
         self.reorderWrapper = nil;
         self.reorderBackground = nil;
         self.reorderSnapshot = nil;
-        self.reorderRing = nil;
         self.reorderHiddenPath = nil;
-        // Also rebuilds the rows, whose outline and VoiceOver actions depend
-        // on position.
+        // Also rebuilds the rows, whose VoiceOver actions depend on position.
         [self thawTableGeometryKeepingRowAtIndexPath:destinationPath];
     }];
 }
@@ -1694,7 +1733,7 @@ static void SetThemeCardMask(UIView *view, CGRect frame, CACornerMask corners, C
 #pragma mark - List: slots and preview
 
 // Three overlapping dots: page background, accent, text.
-static UIImage *PaletteDotsImage(UIColor *background, UIColor *accent, UIColor *label) {
+UIImage *ApolloThemePaletteDotsImage(UIColor *background, UIColor *accent, UIColor *label) {
     const CGFloat d = 16.0, step = 11.0;
     NSArray<UIColor *> *colors = @[background ?: UIColor.systemBackgroundColor,
                                    accent ?: UIColor.systemBlueColor,
@@ -1709,7 +1748,7 @@ static UIImage *PaletteDotsImage(UIColor *background, UIColor *accent, UIColor *
             UIBezierPath *dot = [UIBezierPath bezierPathWithOvalInRect:rect];
             [colors[i] setFill];
             [dot fill];
-            // A hairline keeps a dot visible against a card of the same colour.
+            // A hairline keeps a dot visible against a card of the same color.
             [[UIColor.separatorColor colorWithAlphaComponent:0.6] setStroke];
             dot.lineWidth = 1.0;
             [dot stroke];
@@ -1734,7 +1773,7 @@ static UITraitCollection *TraitsForMode(ApolloThemeMode mode) {
     return [ApolloThemeOriginForTheme(theme) isEqualToString:kApolloThemeOriginGallery];
 }
 
-// A theme's colour for one appearance; with no theme, the live page colour
+// A theme's color for one appearance; with no theme, the live page color
 // resolved for that appearance (Apollo's own theme).
 - (UIColor *)colorForToken:(ApolloThemeToken)token theme:(NSDictionary *)theme mode:(ApolloThemeMode)mode {
     ApolloCompiledTheme *compiled = theme ? [self compiledForTheme:theme] : nil;
@@ -1752,7 +1791,7 @@ static UITraitCollection *TraitsForMode(ApolloThemeMode mode) {
 }
 
 - (UIImage *)paletteDotsForTheme:(NSDictionary *)theme mode:(ApolloThemeMode)mode {
-    return PaletteDotsImage([self colorForToken:ApolloThemeTokenBackground theme:theme mode:mode],
+    return ApolloThemePaletteDotsImage([self colorForToken:ApolloThemeTokenBackground theme:theme mode:mode],
                             [self colorForToken:ApolloThemeTokenAccent theme:theme mode:mode],
                             [self colorForToken:ApolloThemeTokenLabel theme:theme mode:mode]);
 }
@@ -2311,13 +2350,68 @@ static UILabel *PreviewLabel(NSString *text, UIFontTextStyle style, UIFontWeight
         }
         return;
     }
-    if (ip.section == HSOptions) {
-        if (ip.row == HSOptionsTabIconTint || ip.row == HSOptionsNavButtonAccent) return;
-        BOOL ok = (ip.row == HSOptionsLightDark) ? ApolloThemeOpenNativeLightDarkFromHub(self)
-                                : ApolloThemeOpenNativeCommentsThemeFromHub(self);
-        if (!ok) [self showError:@"Apollo's settings aren't available from here. Go back and reopen Appearance."];
-        return;
-    }
+    // Comments Theme's menu button and the switches take their own taps.
+    if (ip.section == HSOptions) return;
+}
+
+- (void)quickSwitchSwitchChanged:(UISwitch *)sw {
+    ApolloThemeSetQuickSwitchEnabled(sw.isOn);
+}
+
+- (NSInteger)tableSectionForListKind:(NSInteger)kind {
+    NSUInteger section = [[self listSectionKinds] indexOfObject:@(kind)];
+    return section == NSNotFound ? NSNotFound : (NSInteger)section;
+}
+
+// Quick Switch exists only while Light or Dark is picked.
+- (void)appAppearanceDidChange {
+    if (self.editingThemeID) return;
+    UITableView *tv = self.tableView;
+    NSInteger section = [self tableSectionForListKind:HSAppearance];
+    if (section == NSNotFound) return;
+    NSInteger have = [tv numberOfRowsInSection:section];
+    NSInteger want = ApolloThemeQuickSwitchAvailable() ? 2 : 1;
+    if (have == want) return;
+    if (self.frozenHeights) { [tv reloadData]; return; }
+    NSArray<NSIndexPath *> *quickSwitch = @[[NSIndexPath indexPathForRow:1 inSection:section]];
+    [tv performBatchUpdates:^{
+        if (want > have) [tv insertRowsAtIndexPaths:quickSwitch withRowAnimation:UITableViewRowAnimationFade];
+        else [tv deleteRowsAtIndexPaths:quickSwitch withRowAnimation:UITableViewRowAnimationFade];
+        [self tableView:tv viewForFooterInSection:section]; // refills the footer
+    } completion:nil];
+}
+
+- (void)darkModeSwitchChanged:(UISwitch *)sw {
+    UITableView *tv = self.tableView;
+    UIView *view = sw;
+    while (view && ![view isKindOfClass:UITableViewCell.class]) view = view.superview;
+    NSIndexPath *ip = view ? [tv indexPathForCell:(UITableViewCell *)view] : nil;
+    NSArray<NSDictionary *> *before = [self darkModeRows];
+    NSInteger index = ip.row - [self fixedOptionsRowCount];
+    if (!ip || index < 0 || index >= (NSInteger)before.count) return;
+    ApolloThemeSetDarkModeOption(before[index][@"title"], sw.isOn);
+    self.darkModeOptions = nil;
+    NSArray<NSDictionary *> *after = [self darkModeRows];
+    // Pure Black adds or removes the rows that depend on it.
+    NSArray<NSString *> *oldTitles = [before valueForKey:@"title"];
+    NSArray<NSString *> *newTitles = [after valueForKey:@"title"];
+    if ([oldTitles isEqualToArray:newTitles]) return;
+    if (self.frozenHeights) { [tv reloadData]; return; }
+    NSInteger first = [self fixedOptionsRowCount];
+    NSMutableArray<NSIndexPath *> *deletes = [NSMutableArray array];
+    NSMutableArray<NSIndexPath *> *inserts = [NSMutableArray array];
+    [oldTitles enumerateObjectsUsingBlock:^(NSString *title, NSUInteger i, __unused BOOL *stop) {
+        if (![newTitles containsObject:title])
+            [deletes addObject:[NSIndexPath indexPathForRow:first + (NSInteger)i inSection:ip.section]];
+    }];
+    [newTitles enumerateObjectsUsingBlock:^(NSString *title, NSUInteger i, __unused BOOL *stop) {
+        if (![oldTitles containsObject:title])
+            [inserts addObject:[NSIndexPath indexPathForRow:first + (NSInteger)i inSection:ip.section]];
+    }];
+    [tv performBatchUpdates:^{
+        [tv deleteRowsAtIndexPaths:deletes withRowAnimation:UITableViewRowAnimationFade];
+        [tv insertRowsAtIndexPaths:inserts withRowAnimation:UITableViewRowAnimationFade];
+    } completion:nil];
 }
 
 - (void)tintTabBarIconsSwitchChanged:(UISwitch *)sw {

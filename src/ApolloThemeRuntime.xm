@@ -4,6 +4,7 @@
 #import "ApolloThemeGalleryCatalog.h"
 #import "ApolloClassicBarTheme.h"
 #import "ApolloCommon.h"
+#import "ApolloDuoRail.h"
 #import "ApolloState.h"
 #import "ApolloSwiftRuntime.h"
 #import <CoreText/CoreText.h>
@@ -1476,6 +1477,15 @@ UIColor *ApolloThemeAccentColor(void) {
     return custom ?: ApolloThemeStockAccentColor();
 }
 
+UIColor *ApolloThemeBarAccentColor(void) {
+    uint8_t raw = 0;
+    if (!ApolloThemeCurrentSnapshot()->enabled && GetLiveAppColorThemeRaw(&raw) && raw < kStockThemeCount &&
+        strcmp(kStockThemes[raw].name, "chumbus") == 0) {
+        return UIColor.clearColor;
+    }
+    return ApolloThemeAccentColor();
+}
+
 // Stock tap feedback is independent of the selected accent (#743).
 UIColor *ApolloThemeRowHighlightColor(void) {
     UIColor *custom = ApolloThemeRuntimeColor(ApolloThemeTokenRowHighlight);
@@ -1544,6 +1554,32 @@ static BOOL ApolloStockNonTintedDarkPageRGB(uint32_t *outRGB) {
     if (![d boolForKey:kUsePureBlackDarkModeKey]) return NO;
     if (outRGB) *outRGB = [d boolForKey:kPureBlackReduceSmearingKey] ? 0x050505 : 0x000000;
     return YES;
+}
+
+static NSString *StockThemeKey(NSString *name) {
+    NSCharacterSet *drop = NSCharacterSet.alphanumericCharacterSet.invertedSet;
+    return [[name componentsSeparatedByCharactersInSet:drop] componentsJoinedByString:@""].lowercaseString;
+}
+
+BOOL ApolloThemeStockPalette(NSString *name, BOOL dark, UIColor **outBackground,
+                             UIColor **outAccent, UIColor **outLabel) {
+    if (![name isKindOfClass:NSString.class] || !name.length) return NO;
+    NSString *key = StockThemeKey(name);
+    for (uint8_t i = 0; i < kStockThemeCount; i++) {
+        if (![key isEqualToString:StockThemeKey(@(kStockThemes[i].name))]) continue;
+        uint32_t page = dark ? kStockThemes[i].pageDark : kStockThemes[i].pageLight;
+        uint32_t pureBlack = 0;
+        if (dark && !kStockThemes[i].tinted && ApolloStockNonTintedDarkPageRGB(&pureBlack)) page = pureBlack;
+        // Apollo's primary text is the same for every stock theme
+        // (kTextPaletteEntries: #000000 light, #EEEFF5 dark).
+        sBypassHook++;
+        if (outBackground) *outBackground = ApolloThemeUIColorFromRGB(page);
+        if (outAccent) *outAccent = ApolloThemeUIColorFromRGB(dark ? kStockThemes[i].dark : kStockThemes[i].light);
+        if (outLabel) *outLabel = ApolloThemeUIColorFromRGB(dark ? 0xEEEFF5 : 0x000000);
+        sBypassHook--;
+        return YES;
+    }
+    return NO;
 }
 
 // Page background ("secondaryBG") of the currently-selected stock Apollo
@@ -2277,15 +2313,19 @@ static UIColor *ApolloThemeClassicBarFill(UIColor *color) {
 - (void)didMoveToWindow {
     %orig;
     if (IsLiquidGlass() && self.window) {
-        UIColor *accent = ApolloThemeAccentColor();
+        UIColor *accent = ApolloThemeBarAccentColor();
         if (accent) self.tintColor = accent;
     }
 }
 
 - (void)setTintColor:(UIColor *)color {
     // Moderator pages change their navigation accent, not the selected tab's identity.
-    if (IsLiquidGlass()) color = ApolloThemeAccentColor() ?: color;
+    if (IsLiquidGlass()) color = ApolloThemeBarAccentColor() ?: color;
     %orig(color);
+    // The Duo rail's platters sit outside the bar and take no tint from it.
+    // Apollo sets this once its live theme has switched (a theme notification
+    // can arrive before that), so the rail follows the bar from here.
+    if (IsLiquidGlass()) ApolloDuoRailRefreshAccent();
 }
 
 - (void)setBarTintColor:(UIColor *)color {
