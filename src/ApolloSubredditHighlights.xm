@@ -46,6 +46,7 @@
 #import "ApolloDuoRail.h"
 #import "ApolloMediaHinge.h"
 #import "ApolloDuoNavigationGestures.h"
+#import "ApolloDuoSplitView.h"
 #import "ApolloHighlightsCarouselGesturePolicy.h"
 #import "ApolloSpelling.h"
 #import "ApolloShowHiddenPosts.h"
@@ -1946,6 +1947,7 @@ static void ApolloHLToggleCollapsed(NSString *sub); // fwd (defined after ApplyI
     NSURL *url = [NSURL URLWithString:full];
     if (!url) return;
     ApolloLog(@"[Highlights] card tapped -> %@", full);
+    ApolloDuoSplitNoteLinkSource(self);
     ApolloRouteResolvedURLViaApolloScheme(url);
 }
 
