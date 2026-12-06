@@ -1397,7 +1397,9 @@ static NSString *ApolloHLCommentCountText(long long count) {
     NSString *full = [self.permalink hasPrefix:@"http"] ? self.permalink
                    : [@"https://reddit.com" stringByAppendingString:self.permalink ?: @""];
     NSURL *url = [NSURL URLWithString:full];
-    return self.permalink.length && url && ApolloRouteResolvedURLViaApolloScheme(url);
+    if (!self.permalink.length || !url) return NO;
+    ApolloDuoSplitNoteLinkSource(self);
+    return ApolloRouteResolvedURLViaApolloScheme(url);
 }
 - (void)applyRead:(BOOL)read known:(BOOL)known commentBaseline:(NSNumber *)baseline now:(NSDate *)now {
     BOOL hasImage = self.item.thumbnailURL != nil;

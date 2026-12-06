@@ -7575,7 +7575,8 @@ BOOL ApolloDuoSplitForwardInSplit(UINavigationController *navigation) {
 // Inbox and Profile splits read as a sidebar pick that replaces the detail
 // column. A link tapped inside the detail page (a Community Highlights card
 // on a subreddit opened from Search) belongs on top of that page instead, so
-// Back returns to it. The router can wait for data, hence the short window.
+// Back returns to it. The router can push a run loop turn after the tap, so
+// the note lasts up to two seconds and the next outer push uses it up.
 static __weak UIView *sDuoSplitLinkSourceView;
 static CFTimeInterval sDuoSplitLinkSourceDeadline;
 
