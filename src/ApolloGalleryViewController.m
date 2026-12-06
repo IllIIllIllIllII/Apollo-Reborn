@@ -22,6 +22,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "ApolloSwiftRuntime.h"
 #import "ApolloClasses.h"
 
 // Rows from the bottom at which the next batch starts loading.
@@ -1590,11 +1591,10 @@ static BOOL ApolloGalleryTileAutoplayEnabledForKind(ApolloGalleryMediaKind kind)
     for (UIView *view = self.viewIfLoaded; view; view = view.superview) {
         UIResponder *owner = view.nextResponder;
         if (![owner isKindOfClass:UINavigationController.class]) continue;
-        for (NSString *name in @[@"leftScreenEdgePanGestureRecognizer", @"rightScreenEdgePanGestureRecognizer"]) {
-            Ivar ivar = class_getInstanceVariable(owner.class, name.UTF8String);
-            id pan = ivar ? object_getIvar(owner, ivar) : nil;
-            if ([pan isKindOfClass:UIGestureRecognizer.class]) [pans addObject:pan];
-        }
+        id left = ApolloObjectIvar(owner, "leftScreenEdgePanGestureRecognizer");
+        id right = ApolloObjectIvar(owner, "rightScreenEdgePanGestureRecognizer");
+        if ([left isKindOfClass:UIGestureRecognizer.class]) [pans addObject:left];
+        if ([right isKindOfClass:UIGestureRecognizer.class]) [pans addObject:right];
     }
     return pans;
 }
