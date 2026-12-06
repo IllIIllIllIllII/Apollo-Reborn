@@ -1533,8 +1533,46 @@ static BOOL ApolloGalleryTileAutoplayEnabledForKind(ApolloGalleryMediaKind kind)
         shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
     // A pinch can begin while a finger is already scrolling. Permit only
     // that pairing; the pinch still cancels a tile's pending selection.
-    return (gestureRecognizer == self.tilePinch && other == self.collectionView.panGestureRecognizer) ||
-           (other == self.tilePinch && gestureRecognizer == self.collectionView.panGestureRecognizer);
+    // A pinch can also start after Apollo's Back pan took the first finger:
+    // a zoom-out whose left finger lands first and moves right. The pinch
+    // then cancels that pan (-apollo_cancelNavigationPans).
+    return (gestureRecognizer == self.tilePinch && (other == self.collectionView.panGestureRecognizer ||
+                                                    [self apollo_isNavigationPan:other])) ||
+           (other == self.tilePinch && (gestureRecognizer == self.collectionView.panGestureRecognizer ||
+                                        [self apollo_isNavigationPan:gestureRecognizer]));
+}
+
+// ApolloNavigationController's own Back and Forward pans (not UIKit's). On
+// the Duo the gallery's stack sits in a split hosted by another navigation
+// controller, whose pans drive this Back, so collect every one whose view
+// encloses the grid.
+- (NSArray<UIGestureRecognizer *> *)apollo_navigationPans {
+    NSMutableArray<UIGestureRecognizer *> *pans = [NSMutableArray array];
+    for (UIView *view = self.viewIfLoaded; view; view = view.superview) {
+        UIResponder *owner = view.nextResponder;
+        if (![owner isKindOfClass:UINavigationController.class]) continue;
+        for (NSString *name in @[@"leftScreenEdgePanGestureRecognizer", @"rightScreenEdgePanGestureRecognizer"]) {
+            Ivar ivar = class_getInstanceVariable(owner.class, name.UTF8String);
+            id pan = ivar ? object_getIvar(owner, ivar) : nil;
+            if ([pan isKindOfClass:UIGestureRecognizer.class]) [pans addObject:pan];
+        }
+    }
+    return pans;
+}
+
+- (BOOL)apollo_isNavigationPan:(UIGestureRecognizer *)gesture {
+    return gesture && [[self apollo_navigationPans] containsObject:gesture];
+}
+
+// Cancelling the pan springs its interactive Back back before the grid resizes.
+- (void)apollo_cancelNavigationPans {
+    for (UIGestureRecognizer *pan in [self apollo_navigationPans]) {
+        UIGestureRecognizerState state = pan.state;
+        if (state != UIGestureRecognizerStateBegan && state != UIGestureRecognizerStateChanged) continue;
+        pan.enabled = NO;
+        pan.enabled = YES;
+        ApolloLog(@"[Gallery] pinch began during a navigation swipe; swipe cancelled");
+    }
 }
 
 - (void)apollo_restorePinchAnchor {
@@ -1646,6 +1684,7 @@ static BOOL ApolloGalleryTileAutoplayEnabledForKind(ApolloGalleryMediaKind kind)
 
 - (void)apollo_pinchTiles:(UIPinchGestureRecognizer *)gesture {
     if (gesture.state == UIGestureRecognizerStateBegan) {
+        [self apollo_cancelNavigationPans];
         BOOL continuingSettlement = self.tileSizeSettlement != nil;
         self.pinchingTiles = YES;
         [self.tileSizeSettlement invalidate];
