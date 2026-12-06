@@ -470,6 +470,7 @@ static void ApolloDuoSetThreadDragOffset(UIView *view, CGFloat offset) {
 - (BOOL)usesFeedRail;
 - (BOOL)showsFeedRail;
 - (BOOL)usesPostContent;
+- (void)layoutFeedBackdrop:(BOOL)rail;
 - (void)toggleList;
 @end
 static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
@@ -1080,6 +1081,16 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     [self.view insertSubview:self.feedRail aboveSubview:self.listContainer];
     ApolloLog(@"[DuoSplit] feed sidebar built");
 }
+// Gallery View runs under the tab rail to the screen's edge, so the backdrop
+// behind the rail steps aside while it's on top. A Back swipe from it puts the
+// feed on top before it is done; the backdrop waits for that Back to finish.
+- (void)layoutFeedBackdrop:(BOOL)rail {
+    UINavigationController *feed = self.postsNavigation;
+    Class gallery = ApolloGalleryViewController.class;
+    UIViewController *leaving = [feed.transitionCoordinator viewControllerForKey:UITransitionContextFromViewControllerKey];
+    BOOL galleryShown = [feed.topViewController isKindOfClass:gallery] || [leaving isKindOfClass:gallery];
+    [self layoutTrailingBackdrop:rail && !galleryShown];
+}
 - (void)layoutFeedRail:(BOOL)rail {
     // Only built while the setting is on, so the List button's users carry
     // no hidden rail or favorite icon loads. Turning it off gives back every
@@ -1097,10 +1108,7 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     if (!self.feedRail) return;
     self.feedRail.filled = sDuoFeedSidebarStyle == ApolloDuoFeedSidebarStyleStandard;
     self.feedRail.content = sDuoFeedSidebarContent;
-    // Gallery View runs under the tab rail to the screen's edge, so the
-    // backdrop behind the rail steps aside with the sidebar.
-    BOOL gallery = [self.postsNavigation.topViewController isKindOfClass:ApolloGalleryViewController.class];
-    [self layoutTrailingBackdrop:rail && !gallery];
+    [self layoutFeedBackdrop:rail];
     if (self.listOmitsRailRows != rail) {
         // The list measures those rows again (ApolloDuoSplitListOmitsRailRows).
         self.listOmitsRailRows = rail;
@@ -3095,6 +3103,9 @@ static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
             live.postContent.view.userInteractionEnabled = onTop;
             if (!onTop) [live.postContent pausePlayback];
         }
+        // A cancelled Back from Gallery View leaves it on top: hide the
+        // backdrop now rather than wait for the host's next layout.
+        if ([top isKindOfClass:ApolloGalleryViewController.class]) [live layoutFeedBackdrop:[live showsFeedRail]];
         [live.view setNeedsLayout];
         if (context.isCancelled) ApolloLog(@"[DuoFeedRail] Back cancelled; rail stays %@", ApolloDuoFeedRailReservesPage(top) ? @"shown" : @"hidden");
     }];
