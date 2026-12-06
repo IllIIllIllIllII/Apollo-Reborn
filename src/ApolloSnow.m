@@ -289,6 +289,10 @@ static const CGFloat kApolloSnowCapHeadroom = 3.0;
     CGFloat _inset;          // how far the cap overhangs each side of the target
     uint32_t _seed;
     CGSize _builtForSize;
+    // Mound and drip counts, kept at the most a width has needed: a resize then
+    // stretches the same shape rather than redrawing a different one.
+    NSInteger _mounds;
+    NSInteger _drips;
     CAGradientLayer *_fill;
     CAShapeLayer *_shape;
 }
@@ -400,9 +404,9 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
     // Mounds along the top, of uneven widths and heights so it reads as a
     // drift rather than a scalloped trim.
     CGFloat spanStart = x0 + shoulder, spanEnd = x1 - shoulder;
-    NSInteger mounds = MAX(2, (NSInteger)lround((spanEnd - spanStart) / 64.0));
+    _mounds = MIN(64, MAX(_mounds, MAX(2, (NSInteger)lround((spanEnd - spanStart) / 64.0))));
+    NSInteger mounds = _mounds;
     CGFloat weights[64], total = 0;
-    mounds = MIN(mounds, 64);
     for (NSInteger i = 0; i < mounds; i++) {
         weights[i] = 0.65 + 0.7 * ApolloSnowCapRandom(&state);
         total += weights[i];
@@ -426,7 +430,8 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
 
     // The lower edge back to the left, with a few drips down the face.
     CGFloat dripLeft = x0 + R, dripRight = x1 - R;
-    NSInteger drips = MAX(1, (NSInteger)((dripRight - dripLeft) / 70.0));
+    _drips = MAX(_drips, MAX(1, (NSInteger)((dripRight - dripLeft) / 70.0)));
+    NSInteger drips = _drips;
     CGFloat cursor = x1 - R * 0.45;
     for (NSInteger i = drips - 1; i >= 0; i--) {
         CGFloat slot = (dripRight - dripLeft) / drips;
@@ -454,6 +459,37 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
     return path;
 }
 
+// A copy of the animation resizing this view (a tab bar minimizing or
+// expanding), for the path, so the snow reshapes with its target instead of
+// snapping to the final shape.
+- (CAAnimation *)apollo_pathAnimationFrom:(CGPathRef)from to:(CGPathRef)to {
+    CAAnimation *resize = nil;
+    for (NSString *key in @[ @"bounds.size", @"bounds", @"bounds.size.width" ]) {
+        resize = [self.layer animationForKey:key];
+        if (resize) break;
+    }
+    if (!resize || !from) return nil;
+    CABasicAnimation *animation;
+    if ([resize isKindOfClass:CASpringAnimation.class]) {
+        CASpringAnimation *spring = (CASpringAnimation *)resize;
+        CASpringAnimation *copy = [CASpringAnimation animationWithKeyPath:@"path"];
+        copy.mass = spring.mass;
+        copy.stiffness = spring.stiffness;
+        copy.damping = spring.damping;
+        copy.initialVelocity = spring.initialVelocity;
+        animation = copy;
+    } else {
+        animation = [CABasicAnimation animationWithKeyPath:@"path"];
+    }
+    animation.duration = resize.duration;
+    animation.beginTime = resize.beginTime;
+    animation.timingFunction = resize.timingFunction;
+    animation.fillMode = kCAFillModeBackwards;
+    animation.fromValue = (__bridge id)from;
+    animation.toValue = (__bridge id)to;
+    return animation;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     // Layer geometry only; nothing here feeds Auto Layout.
@@ -464,12 +500,23 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
     _builtForSize = size;
     _builtForRadius = radius;
     UIBezierPath *path = [self apollo_pathForSize:size radius:radius];
+    CGPathRef shown = ((CAShapeLayer *)_shape.presentationLayer ?: _shape).path;
+    CAAnimation *animation = [self apollo_pathAnimationFrom:shown to:path.CGPath];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _fill.frame = self.bounds;
-    _shape.frame = self.bounds;
+    // Wider than any target, so only the path changes as the cap resizes; the
+    // gradient runs top to bottom, so its width doesn't show.
+    CGRect fill = CGRectMake(0, 0, MAX(4000.0, size.width), size.height);
+    _fill.frame = fill;
+    _shape.frame = fill;
     _shape.path = path.CGPath;
     self.layer.shadowPath = path.CGPath;
+    if (animation) {
+        [_shape addAnimation:animation forKey:@"path"];
+        CABasicAnimation *shadow = [animation copy];
+        shadow.keyPath = @"shadowPath";
+        [self.layer addAnimation:shadow forKey:@"shadowPath"];
+    }
     [CATransaction commit];
 }
 
@@ -490,6 +537,9 @@ UIView *ApolloSnowAddCap(UIView *target, UIView *container, CGFloat cornerRadius
         CGFloat height = rise + kApolloSnowCapHeadroom + hang;
         cap.frame = CGRectMake(-inset, -(rise + kApolloSnowCapHeadroom), CGRectGetWidth(bounds) + 2 * inset, height);
         cap.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleBottomMargin;
+        // Over the target's own content (icons, and the glass that swells as it's
+        // pressed), whatever UIKit adds to it later, so the snow stays solid.
+        cap.layer.zPosition = 1000;
         [target addSubview:cap];
         return cap;
     }
