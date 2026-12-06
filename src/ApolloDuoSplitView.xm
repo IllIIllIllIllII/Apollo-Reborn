@@ -418,6 +418,7 @@ static void ApolloDuoSetThreadDragOffset(UIView *view, CGFloat offset) {
 // column and anything the Dynamic Island adds to it.
 @property(nonatomic, strong) UIBarButtonItem *accountsItem;
 @property(nonatomic, strong) UIBarButtonItem *moreItem;
+- (NSArray<UIBarButtonItem *> *)accountActionItems;
 @property(nonatomic, strong) UINavigationBar *sidebarNavigationBar;
 @property(nonatomic, strong) UIButton *profileBackButton;
 // Landscape: the leading column of feed shortcuts beside feed pages.
@@ -692,8 +693,7 @@ static BOOL ApolloDuoPostsPairsThreads(ApolloDuoSplitHost *host) {
     UIButton *buttons[] = { self.listButton, self.splitButton, self.feedLayoutButton, self.profileBackButton };
     for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) ApolloNavigationActionsAccentControl(buttons[i]);
     for (UIBarButtonItem *item in self.listNavigationBar.topItem.leftBarButtonItems) ApolloNavigationActionsAccentItem(item);
-    ApolloNavigationActionsAccentItem(self.moreItem);
-    ApolloNavigationActionsAccentItem(self.accountsItem);
+    for (UIBarButtonItem *item in self.accountActionItems) ApolloNavigationActionsAccentItem(item);
     UIBarButtonItem *sidebar = self.sidebarNavigationBar.topItem.rightBarButtonItem;
     UIColor *accent = ApolloNavigationButtonAccentColor();
     if (sidebar && sidebar.tintColor != accent) sidebar.tintColor = accent;
@@ -911,6 +911,12 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
 }
 - (void)toggleList { [self setListVisible:!self.listVisible animated:YES]; }
 - (void)dismissList { [self setListVisible:NO animated:YES]; }
+// In rightBarButtonItems order: the vertical rail puts the first item lowest,
+// so ••• sits at the bottom like on the feed and post pages.
+- (NSArray<UIBarButtonItem *> *)accountActionItems {
+    if (!self.moreItem) return @[];
+    return self.accountsItem ? @[self.moreItem, self.accountsItem] : @[self.moreItem];
+}
 - (void)setListVisible:(BOOL)visible animated:(BOOL)animated {
     [self setListVisible:visible animated:animated velocity:0];
 }
@@ -6176,7 +6182,7 @@ static void ApolloDuoAccountPrepareHost(ApolloDuoSplitState *state, ApolloDuoSpl
     }
     more.accessibilityLabel = @"More Options";
     host.moreItem = more;
-    for (UIBarButtonItem *item in @[more, host.accountsItem ?: more]) {
+    for (UIBarButtonItem *item in host.accountActionItems) {
         item.tintColor = ApolloNavigationChromeColor();
         if (@available(iOS 26.0, *)) item.sharesBackground = NO;
         if (@available(iOS 27.1, *)) item.axisBehavior = UIBarButtonItemAxisBehaviorVerticalPreferred;
@@ -6413,7 +6419,7 @@ static void ApolloDuoSplitOpen(ApolloDuoSplitState *state) {
         // layout while no detail page is open): no title or background, so
         // only UIKit's placement of the items shows.
         UINavigationItem *actionsItem = host.accountSecondary.navigationItem;
-        actionsItem.rightBarButtonItems = host.accountsItem ? @[host.moreItem, host.accountsItem] : @[host.moreItem];
+        actionsItem.rightBarButtonItems = host.accountActionItems;
         actionsItem.title = @"";
         UINavigationBarAppearance *clear = [UINavigationBarAppearance new];
         [clear configureWithTransparentBackground];
