@@ -18,7 +18,7 @@
 NSString *const ApolloHolidaySnowChangedNotification = @"ApolloHolidaySnowChangedNotification";
 
 // Sparser than the What's New sheet: it sits over content people are reading.
-static const CGFloat kApolloHolidaySnowDensity = 0.18;
+static const CGFloat kApolloHolidaySnowDensity = 0.1;
 static const uint32_t kApolloHolidaySnowCapSeed = 1225;
 
 static char kApolloHolidaySnowfallKey;
@@ -28,6 +28,10 @@ static char kApolloHolidaySnowButtonCapKey;
 // On a Liquid Glass tab bar platter: its cap. On the bar: the platters capped.
 static char kApolloHolidaySnowPlatterCapKey;
 static char kApolloHolidaySnowBarPlattersKey;
+// On the bar: the cap that slides between platters while one morphs into the
+// other, and the platters that were showing at the last sync.
+static char kApolloHolidaySnowMorphCapKey;
+static char kApolloHolidaySnowShownPlattersKey;
 
 static Class sApolloHolidaySnowPlatterClass;
 // iOS 27's floating tab rail (the iPhone Duo's sidebar tabs) draws its capsule
@@ -195,24 +199,43 @@ static NSArray<UIView *> *ApolloHolidaySnowRailPills(UIView *rail) {
 
 static void ApolloHolidaySnowRemovePillCaps(UITabBar *bar) {
     NSArray<UIView *> *caps = objc_getAssociatedObject(bar, &kApolloHolidaySnowPillCapsKey);
-    for (UIView *cap in caps) [cap removeFromSuperview];
+    for (UIView *cap in caps) {
+        UIView *pill = ApolloSnowCapTarget(cap);
+        if (pill && objc_getAssociatedObject(pill, &kApolloHolidaySnowButtonCapKey) == cap) {
+            objc_setAssociatedObject(pill, &kApolloHolidaySnowButtonCapKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [cap removeFromSuperview];
+    }
     objc_setAssociatedObject(bar, &kApolloHolidaySnowPillCapsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-// Caps each rail pill; rebuilt only when the set of pills changes.
+// Caps each rail pill; rebuilt when the set of pills changes, re-placed on
+// every sync. Each cap sits beside its pill, above it, rather than inside: on
+// device the glass draws over anything inside it.
 static void ApolloHolidaySnowSyncRailPills(UITabBar *bar, UIView *rail) {
     NSArray<UIView *> *pills = ApolloHolidaySnowRailPills(rail);
     NSArray<UIView *> *caps = objc_getAssociatedObject(bar, &kApolloHolidaySnowPillCapsKey);
     BOOL same = caps.count == pills.count;
     for (NSUInteger i = 0; same && i < caps.count; i++) {
-        same = caps[i].superview == pills[i];
+        same = ApolloSnowCapTarget(caps[i]) == pills[i];
     }
-    if (same) return;
+    if (same) {
+        for (NSUInteger i = 0; i < caps.count; i++) {
+            UIView *cap = caps[i], *pill = pills[i];
+            if (cap.superview != pill.superview) [pill.superview addSubview:cap];
+            ApolloSnowPlaceCap(cap, pill);
+        }
+        return;
+    }
     ApolloHolidaySnowRemovePillCaps(bar);
     NSMutableArray<UIView *> *newCaps = [NSMutableArray array];
     uint32_t seed = kApolloHolidaySnowCapSeed;
     for (UIView *pill in pills) {
-        UIView *cap = ApolloSnowAddCap(pill, pill, -1, NO, ++seed);
+        UIView *cap = ApolloSnowMakeFloatingCap(-1, NO, ++seed);
+        cap.layer.zPosition = 1000;
+        [pill.superview addSubview:cap];
+        ApolloSnowPlaceCap(cap, pill);
+        objc_setAssociatedObject(pill, &kApolloHolidaySnowButtonCapKey, cap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [newCaps addObject:cap];
         ApolloLog(@"[HolidaySnow] Rail pill cap added (%.0fx%.0f)", CGRectGetWidth(pill.bounds), CGRectGetHeight(pill.bounds));
     }
@@ -222,6 +245,62 @@ static void ApolloHolidaySnowSyncRailPills(UITabBar *bar, UIView *rail) {
 static void ApolloHolidaySnowRemoveBarCap(UITabBar *bar) {
     [objc_getAssociatedObject(bar, &kApolloHolidaySnowCapKey) removeFromSuperview];
     objc_setAssociatedObject(bar, &kApolloHolidaySnowCapKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void ApolloHolidaySnowRemoveMorphCap(UITabBar *bar) {
+    [objc_getAssociatedObject(bar, &kApolloHolidaySnowMorphCapKey) removeFromSuperview];
+    objc_setAssociatedObject(bar, &kApolloHolidaySnowMorphCapKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(bar, &kApolloHolidaySnowShownPlattersKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// While the full bar and its pill morph into each other (Hide Style Left or
+// Right), UIKit shows both platters for most of a second and fades the incoming
+// one's contents, our cap included, in only at the end. For that stretch one cap
+// on the bar slides from the outgoing platter onto the incoming one, and the
+// platters' own caps step aside.
+static void ApolloHolidaySnowSyncMorph(UITabBar *bar, NSArray<UIView *> *platters) {
+    NSMutableArray<UIView *> *shown = [NSMutableArray array];
+    for (UIView *platter in platters) {
+        if (!platter.hidden && platter.alpha > 0.01) [shown addObject:platter];
+    }
+    NSHashTable *before = objc_getAssociatedObject(bar, &kApolloHolidaySnowShownPlattersKey);
+    UIView *morph = objc_getAssociatedObject(bar, &kApolloHolidaySnowMorphCapKey);
+    if (shown.count < 2) {
+        if (morph) {
+            [morph removeFromSuperview];
+            objc_setAssociatedObject(bar, &kApolloHolidaySnowMorphCapKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        for (UIView *platter in platters) {
+            ((UIView *)objc_getAssociatedObject(platter, &kApolloHolidaySnowPlatterCapKey)).alpha = 1;
+        }
+    } else {
+        // The platter that just appeared is the one the bar is turning into.
+        UIView *incoming = nil, *outgoing = nil;
+        for (UIView *platter in shown) {
+            if (![before containsObject:platter]) incoming = platter;
+            else outgoing = platter;
+        }
+        if (!incoming) incoming = ApolloSnowCapTarget(morph) ?: shown.lastObject;
+        for (UIView *platter in platters) {
+            ((UIView *)objc_getAssociatedObject(platter, &kApolloHolidaySnowPlatterCapKey)).alpha = 0;
+        }
+        if (!morph) {
+            morph = ApolloSnowMakeFloatingCap(-1, NO, kApolloHolidaySnowCapSeed);
+            morph.layer.zPosition = 1000;
+            [bar addSubview:morph];
+            ApolloSnowPlaceCap(morph, outgoing ?: incoming);
+            objc_setAssociatedObject(bar, &kApolloHolidaySnowMorphCapKey, morph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (ApolloSnowCapTarget(morph) != incoming) {
+            [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0
+                                options:UIViewAnimationOptionBeginFromCurrentState
+                             animations:^{ ApolloSnowPlaceCap(morph, incoming); }
+                             completion:nil];
+        }
+    }
+    NSHashTable *now = [NSHashTable weakObjectsHashTable];
+    for (UIView *platter in shown) [now addObject:platter];
+    objc_setAssociatedObject(bar, &kApolloHolidaySnowShownPlattersKey, now, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // Uncaps the platters this bar capped that aren't in keep.
@@ -244,6 +323,7 @@ static void ApolloHolidaySnowSyncTabBar(UITabBarController *controller) {
         ApolloHolidaySnowRemoveBarCap(bar);
         ApolloHolidaySnowRemovePlatterCaps(bar, @[]);
         ApolloHolidaySnowRemovePillCaps(bar);
+        ApolloHolidaySnowRemoveMorphCap(bar);
         return;
     }
     if (!IsLiquidGlass()) {
@@ -282,11 +362,13 @@ static void ApolloHolidaySnowSyncTabBar(UITabBarController *controller) {
             ApolloLog(@"[HolidaySnow] Tab bar cap added (%.0fx%.0f)",
                       CGRectGetWidth(platter.bounds), CGRectGetHeight(platter.bounds));
         }
+        ApolloHolidaySnowSyncMorph(bar, platters);
         return;
     }
 
     // A platter that moved to the rail takes its cap with it; the rail has its own.
     ApolloHolidaySnowRemovePlatterCaps(bar, @[]);
+    ApolloHolidaySnowRemoveMorphCap(bar);
     UIView *rail = ApolloHolidaySnowFindRail(controller);
     if (!rail) {
         // Not built yet (or hidden). The bare UITabBar is an invisible strip
@@ -339,8 +421,22 @@ void ApolloHolidaySnowSyncRailButton(UIView *button) {
         }
         return;
     }
-    if (cap || CGRectGetHeight(button.bounds) <= 0) return;
-    cap = ApolloSnowAddCap(button, button, -1, NO, kApolloHolidaySnowCapSeed + 50 + (uint32_t)sApolloHolidaySnowRailButtons.count);
+    if (cap) {
+        // The cap follows its button by frame (layout calls this) and hides with it.
+        cap.hidden = button.hidden;
+        if (cap.superview != button.superview) [button.superview addSubview:cap];
+        ApolloSnowPlaceCap(cap, button);
+        return;
+    }
+    if (CGRectGetHeight(button.bounds) <= 0 || !button.superview) return;
+    // Beside the button, above it, rather than inside: on device the glass
+    // draws over anything inside it. Placed by frame, since constraints to a
+    // UIButton throw off its own icon layout, and UIKit moves its platters.
+    cap = ApolloSnowMakeFloatingCap(-1, NO, kApolloHolidaySnowCapSeed + 50 + (uint32_t)sApolloHolidaySnowRailButtons.count);
+    cap.layer.zPosition = 1000;
+    cap.hidden = button.hidden;
+    [button.superview addSubview:cap];
+    ApolloSnowPlaceCap(cap, button);
     objc_setAssociatedObject(button, &kApolloHolidaySnowButtonCapKey, cap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ApolloLog(@"[HolidaySnow] Rail button cap added (%@)", button.accessibilityLabel);
 }
@@ -440,12 +536,20 @@ static BOOL sApolloHolidaySnowTabBarSyncQueued;
 // A glass button opening its menu hands its glass over to the menu, but the
 // button stays, so its cap would too: fade the cap out with the morph and back
 // in once the menu has closed.
-%hook UIButton
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
-willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
-                      animator:(id<UIContextMenuInteractionAnimating>)animator {
-    %orig;
-    UIView *cap = objc_getAssociatedObject(self, &kApolloHolidaySnowButtonCapKey);
+// The cap on a control, or on the rail pill holding it (the trophy/••• pill's
+// bar buttons), so it hides while the control's menu is open: the glass morphs
+// into the menu, and a cap left behind would float over nothing.
+static UIView *ApolloHolidaySnowCapForMenuSource(UIView *control) {
+    NSInteger depth = 0;
+    for (UIView *view = control; view && depth < 10; view = view.superview, depth++) {
+        UIView *cap = objc_getAssociatedObject(view, &kApolloHolidaySnowButtonCapKey);
+        if (cap) return cap;
+    }
+    return nil;
+}
+
+static void ApolloHolidaySnowMenuWillShow(UIView *control, id<UIContextMenuInteractionAnimating> animator) {
+    UIView *cap = ApolloHolidaySnowCapForMenuSource(control);
     if (!cap) return;
     if (animator) {
         [animator addAnimations:^{ cap.alpha = 0.0; }];
@@ -453,11 +557,9 @@ willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
         cap.alpha = 0.0;
     }
 }
-- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
-       willEndForConfiguration:(UIContextMenuConfiguration *)configuration
-                      animator:(id<UIContextMenuInteractionAnimating>)animator {
-    %orig;
-    UIView *cap = objc_getAssociatedObject(self, &kApolloHolidaySnowButtonCapKey);
+
+static void ApolloHolidaySnowMenuWillEnd(UIView *control, id<UIContextMenuInteractionAnimating> animator) {
+    UIView *cap = ApolloHolidaySnowCapForMenuSource(control);
     if (!cap) return;
     void (^show)(void) = ^{
         [UIView animateWithDuration:0.2 animations:^{ cap.alpha = 1.0; }];
@@ -467,6 +569,36 @@ willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
     } else {
         show();
     }
+}
+
+// UIButton has its own implementation of these; UIKit's bar buttons use UIControl's.
+%hook UIButton
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
+                      animator:(id<UIContextMenuInteractionAnimating>)animator {
+    %orig;
+    ApolloHolidaySnowMenuWillShow(self, animator);
+}
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+       willEndForConfiguration:(UIContextMenuConfiguration *)configuration
+                      animator:(id<UIContextMenuInteractionAnimating>)animator {
+    %orig;
+    ApolloHolidaySnowMenuWillEnd(self, animator);
+}
+%end
+
+%hook UIControl
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+willDisplayMenuForConfiguration:(UIContextMenuConfiguration *)configuration
+                      animator:(id<UIContextMenuInteractionAnimating>)animator {
+    %orig;
+    if (![self isKindOfClass:UIButton.class]) ApolloHolidaySnowMenuWillShow(self, animator);
+}
+- (void)contextMenuInteraction:(UIContextMenuInteraction *)interaction
+       willEndForConfiguration:(UIContextMenuConfiguration *)configuration
+                      animator:(id<UIContextMenuInteractionAnimating>)animator {
+    %orig;
+    if (![self isKindOfClass:UIButton.class]) ApolloHolidaySnowMenuWillEnd(self, animator);
 }
 %end
 %end

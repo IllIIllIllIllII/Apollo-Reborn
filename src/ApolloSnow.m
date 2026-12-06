@@ -275,6 +275,12 @@ void ApolloSnowSetSnowfallDensity(UIView *snowfallView, CGFloat density) {
 
 @interface ApolloSnowCapView : UIView
 - (instancetype)initWithCornerRadius:(CGFloat)cornerRadius rise:(CGFloat)rise inset:(CGFloat)inset seed:(uint32_t)seed;
+- (void)apollo_setTarget:(UIView *)target;
+- (UIView *)apollo_target;
+- (CGFloat)apollo_rise;
+- (CGFloat)apollo_inset;
+- (CGFloat)apollo_hang;
+- (void)apollo_setHang:(CGFloat)hang;
 @end
 
 // Extra room above the mound, so the highest lumps stay inside the cap's
@@ -287,6 +293,7 @@ static const CGFloat kApolloSnowCapHeadroom = 3.0;
     CGFloat _builtForRadius;
     CGFloat _rise;           // how far the mound sits above the target's top edge
     CGFloat _inset;          // how far the cap overhangs each side of the target
+    CGFloat _hang;           // how far the cap reaches below the target's top edge
     uint32_t _seed;
     CGSize _builtForSize;
     // Mound and drip counts, kept at the most a width has needed: a resize then
@@ -351,6 +358,12 @@ static CGFloat ApolloSnowCapRandom(uint32_t *state) {
 - (void)apollo_setTarget:(UIView *)target {
     _target = target;
 }
+
+- (UIView *)apollo_target { return _target; }
+- (CGFloat)apollo_rise { return _rise; }
+- (CGFloat)apollo_inset { return _inset; }
+- (CGFloat)apollo_hang { return _hang; }
+- (void)apollo_setHang:(CGFloat)hang { _hang = hang; }
 
 // A capsule's radius is half its target's narrower side (its height on a bottom
 // bar, its width on a vertical rail), which changes as a tab bar minimizes.
@@ -522,13 +535,20 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
 
 @end
 
-UIView *ApolloSnowAddCap(UIView *target, UIView *container, CGFloat cornerRadius, BOOL compact, uint32_t seed) {
+static ApolloSnowCapView *ApolloSnowMakeCapView(UIView *target, CGFloat cornerRadius, BOOL compact, uint32_t seed) {
     // A button gets a taller mound and longer drips than the 64pt header icon.
     CGFloat rise = compact ? 6.0 : 10.0;
     CGFloat hang = compact ? 9.0 : 16.0;
     CGFloat inset = compact ? 2.0 : 3.0;
     ApolloSnowCapView *cap = [[ApolloSnowCapView alloc] initWithCornerRadius:cornerRadius rise:rise inset:inset seed:seed];
     [cap apollo_setTarget:target];
+    [cap apollo_setHang:hang];
+    return cap;
+}
+
+UIView *ApolloSnowAddCap(UIView *target, UIView *container, CGFloat cornerRadius, BOOL compact, uint32_t seed) {
+    ApolloSnowCapView *cap = ApolloSnowMakeCapView(target, cornerRadius, compact, seed);
+    CGFloat rise = [cap apollo_rise], inset = [cap apollo_inset], hang = [cap apollo_hang];
     if (container == target) {
         // Inside the target, sized by autoresizing: no constraint reaches
         // outside it, so UIKit can move a view it owns (a tab bar platter)
@@ -552,4 +572,25 @@ UIView *ApolloSnowAddCap(UIView *target, UIView *container, CGFloat cornerRadius
         [cap.heightAnchor constraintEqualToConstant:rise + kApolloSnowCapHeadroom + hang],
     ]];
     return cap;
+}
+
+UIView *ApolloSnowMakeFloatingCap(CGFloat cornerRadius, BOOL compact, uint32_t seed) {
+    return ApolloSnowMakeCapView(nil, cornerRadius, compact, seed);
+}
+
+void ApolloSnowPlaceCap(UIView *capView, UIView *target) {
+    if (![capView isKindOfClass:ApolloSnowCapView.class] || !capView.superview) return;
+    ApolloSnowCapView *cap = (ApolloSnowCapView *)capView;
+    [cap apollo_setTarget:target];
+    CGRect frame = [target convertRect:target.bounds toView:cap.superview];
+    CGFloat rise = [cap apollo_rise], inset = [cap apollo_inset];
+    cap.frame = CGRectMake(CGRectGetMinX(frame) - inset, CGRectGetMinY(frame) - (rise + kApolloSnowCapHeadroom),
+                           CGRectGetWidth(frame) + 2 * inset, rise + kApolloSnowCapHeadroom + [cap apollo_hang]);
+    // Rebuild the path now, inside any animation block, so it reshapes with the frame.
+    [cap layoutIfNeeded];
+}
+
+UIView *ApolloSnowCapTarget(UIView *capView) {
+    if (![capView isKindOfClass:ApolloSnowCapView.class]) return nil;
+    return [(ApolloSnowCapView *)capView apollo_target];
 }
