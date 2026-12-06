@@ -1097,7 +1097,10 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     if (!self.feedRail) return;
     self.feedRail.filled = sDuoFeedSidebarStyle == ApolloDuoFeedSidebarStyleStandard;
     self.feedRail.content = sDuoFeedSidebarContent;
-    [self layoutTrailingBackdrop:rail];
+    // Gallery View runs under the tab rail to the screen's edge, so the
+    // backdrop behind the rail steps aside with the sidebar.
+    BOOL gallery = [self.postsNavigation.topViewController isKindOfClass:ApolloGalleryViewController.class];
+    [self layoutTrailingBackdrop:rail && !gallery];
     if (self.listOmitsRailRows != rail) {
         // The list measures those rows again (ApolloDuoSplitListOmitsRailRows).
         self.listOmitsRailRows = rail;
@@ -2264,6 +2267,8 @@ static BOOL ApolloDuoPostContentSplitOn(void) {
 static char kDuoFeedRailInset;
 static BOOL ApolloDuoFeedRailReservesPage(UIViewController *page) {
     if (!page) return NO;
+    // Gallery View uses the full width, so the rail steps aside while it's on top.
+    if ([page isKindOfClass:ApolloGalleryViewController.class]) return NO;
     // The empty feed's placeholder, while the pinned drawer waits for a pick.
     if (page.class == UIViewController.class || ApolloDuoIsFeedPage(page)
         || [objc_getAssociatedObject(page, &kDuoFeedLinkPage) boolValue]) return YES;
