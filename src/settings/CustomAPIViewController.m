@@ -3233,10 +3233,20 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
                 });
         }];
     linkPosts.visible = ^BOOL { return sDuoLandscapeLayout == 1; };
+    // Apollo's own General > Safari switch, shown here too: the link column
+    // follows it.
+    ApolloSettingsRow *readerMode =
+        [ApolloSettingsRow switchRowWithID:@"duo.alwaysUseReaderMode"
+                                     title:@"Always Use Reader Mode"
+                                      isOn:^BOOL { return [NSUserDefaults.standardUserDefaults boolForKey:UDKeyAlwaysUseReaderMode]; }
+                                  onToggle:^(UISwitch *sender) {
+            [NSUserDefaults.standardUserDefaults setBool:sender.isOn forKey:UDKeyAlwaysUseReaderMode];
+        }];
+    readerMode.visible = linkPosts.visible;
 
     return [ApolloSettingsSection sectionWithTitle:@"Posts"
                                             footer:@"With Split View on in landscape, Feed & Thread opens posts beside the feed, and Post & Thread opens a post's media or link beside its comments."
-                                              rows:@[ landscapeLayout, linkPosts ]];
+                                              rows:@[ landscapeLayout, linkPosts, readerMode ]];
 }
 
 // Features → iPhone Duo: Duo settings that have no control of their own on

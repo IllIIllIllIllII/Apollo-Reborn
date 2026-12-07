@@ -7,6 +7,7 @@
 #import "ApolloGallerySource.h"
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
+#import "UserDefaultConstants.h"
 #import "ApolloCommon.h"
 #import <SafariServices/SafariServices.h>
 #import <objc/message.h>
@@ -329,7 +330,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 // Apollo's does, when Settings > General > Safari > Always Use Reader Mode is on.
 - (void)installSafari {
     SFSafariViewControllerConfiguration *configuration = [SFSafariViewControllerConfiguration new];
-    configuration.entersReaderIfAvailable = [NSUserDefaults.standardUserDefaults boolForKey:@"AlwaysUseReaderMode"];
+    configuration.entersReaderIfAvailable = [NSUserDefaults.standardUserDefaults boolForKey:UDKeyAlwaysUseReaderMode];
     SFSafariViewController *safari = [[SFSafariViewController alloc] initWithURL:self.pageURL configuration:configuration];
     safari.delegate = self;
     [self addChildViewController:safari];

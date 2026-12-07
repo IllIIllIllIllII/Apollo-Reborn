@@ -450,6 +450,9 @@ static NSString *const UDKeyDuoPostLinksLoadAutomatically = @"DuoPostLinksLoadAu
 // Closed Duo (cover display) tab bar: NO = UIKit's side rail (default), YES =
 // a bottom tab bar; the status bar stays vertical on the side (iOS 27.1+).
 static NSString *const UDKeyDuoCoverTabBar = @"DuoCoverTabBar";
+// Apollo's own Settings > General > Safari > Always Use Reader Mode, which
+// Post & Thread's link column also follows and mirrors on the iPhone Duo page.
+static NSString *const UDKeyAlwaysUseReaderMode = @"AlwaysUseReaderMode";
 // Subreddit quick-switcher (feed title tap, Posts tab long press): YES = the
 // tweak's Modern search sheet (default on Duo), NO = Apollo's Classic inline popup
 // (default elsewhere; it doesn't carry over a Duo unfold).
