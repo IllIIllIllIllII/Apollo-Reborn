@@ -28,8 +28,10 @@ static id ApolloDuoPostObject(id link, SEL selector) {
     return [link respondsToSelector:selector] ? ((id (*)(id, SEL))objc_msgSend)(link, selector) : nil;
 }
 
+// RDKLink's isSelfPost; its selfPost property reads NO on text posts.
 static BOOL ApolloDuoPostIsSelf(id link) {
-    return [link respondsToSelector:@selector(selfPost)] && ((BOOL (*)(id, SEL))objc_msgSend)(link, @selector(selfPost));
+    SEL selector = [link respondsToSelector:@selector(isSelfPost)] ? @selector(isSelfPost) : @selector(selfPost);
+    return [link respondsToSelector:selector] && ((BOOL (*)(id, SEL))objc_msgSend)(link, selector);
 }
 
 // A page for the column: an http(s) address off Reddit's own hosts. Reddit's
@@ -111,6 +113,8 @@ static ApolloDuoPostContentKind ApolloDuoPostContentKindForLink(id link, ApolloG
         : ApolloDuoPostHasText(link) ? ApolloDuoPostContentKindText : ApolloDuoPostContentKindNone;
     // A post opened from a link has its JSON only once its comments load, so
     // nothing to show isn't final until then.
+    if (!cached) ApolloLog(@"[DuoPostContent] post kind %ld (self %d, text %d)", (long)kind,
+                           ApolloDuoPostIsSelf(link), ApolloDuoPostHasText(link));
     if (kind != ApolloDuoPostContentKindNone || ApolloGallerySourcePostForLink(link))
         objc_setAssociatedObject(link, &kApolloDuoPostContentKindKey, @(kind), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (feedOut) *feedOut = feed;

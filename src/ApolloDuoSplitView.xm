@@ -2639,7 +2639,7 @@ static void ApolloDuoPostContentDropLinkCard(UIViewController *page, BOOL drop) 
     id tableNode = [table respondsToSelector:@selector(tableNode)] ? ((id (*)(id, SEL))objc_msgSend)(table, @selector(tableNode)) : nil;
     if (!tableNode || [objc_getAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard) boolValue] == drop) return;
     objc_setAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard, drop ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    ApolloLog(@"[DuoPostContent] link card %@", drop ? @"left out beside the page" : @"back in the post");
+    ApolloLog(@"[DuoPostContent] link card or text %@", drop ? @"left out beside the column" : @"back in the post");
 }
 
 // Folds the post's media row away while the left column shows it, and brings
