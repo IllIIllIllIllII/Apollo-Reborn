@@ -2389,6 +2389,24 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
             maximumWidth = geometry.maximumContentWidth;
         }
     }
+    // Actions kept expanded by preference are a fixed edge, and the offset
+    // below only slides the title left. When the leading buttons stop it short
+    // of clearing them (a Live Activity on the open Duo in portrait), the page
+    // collapses its actions into ••• rather than drawing the title over them.
+    // Both edges hold in either state, so the choice does not flip back.
+    // Search and transitions keep the last choice.
+    CGRect pinnedActions = searching || !ApolloNavigationTitlePresentationOwnsControl(titleControl)
+        ? CGRectNull : ApolloNavigationActionsPinnedFrame(bar);
+    if (!CGRectIsNull(pinnedActions) && !CGRectIsEmpty(pinnedActions)) {
+        // Center Title Between Buttons fits the title between them instead.
+        BOOL beside = !lowerIPadTitle && !sCenterTitleBetweenButtons &&
+            CGRectGetMaxY(pinnedActions) > CGRectGetMinY(titleBand) &&
+            CGRectGetMinY(pinnedActions) < CGRectGetMaxY(titleBand);
+        CGFloat left = MAX(leftLimit, CGRectGetMinX(titleBounds));
+        CGFloat room = CGRectGetMinX(pinnedActions) - left - 2.0 * (capsulePadding + kEdgePadding);
+        ApolloNavigationActionsSetCollapsedForRoom(bar,
+            beside && MIN(maximumWidth, naturalWidth) > room + 0.5);
+    }
     CGFloat fittedWidth = searching ? maximumWidth : MIN(maximumWidth, naturalWidth);
     CGFloat widthTolerance = 0.5 / MAX(1.0, titleControl.traitCollection.displayScale);
     BOOL widthChanged = !controller.fittedWidthConstraint ||

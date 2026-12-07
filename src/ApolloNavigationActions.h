@@ -44,6 +44,13 @@ void ApolloNavigationActionsCollapse(UINavigationItem *item);
 // width; the expanded edge is used only for optional collision displacement.
 CGRect ApolloNavigationActionsCollapsedFrame(UINavigationBar *navigationBar);
 CGRect ApolloNavigationActionsExpandedFrame(UINavigationBar *navigationBar);
+// The full width of a strip that Collapse Navigation Actions (off) keeps
+// expanded, in either state, so it stays the same once collapsed for room.
+// CGRectNull for pages that collapse anyway or have no strip.
+CGRect ApolloNavigationActionsPinnedFrame(UINavigationBar *navigationBar);
+// Collapses the top page's pinned actions into ••• while its title has no room
+// beside them, and expands them again once it has. Refreshes on change only.
+void ApolloNavigationActionsSetCollapsedForRoom(UINavigationBar *navigationBar, BOOL collapse);
 
 // Excludes action views from title measurement. Discover once per traversal;
 // do not cache across layout/content changes.

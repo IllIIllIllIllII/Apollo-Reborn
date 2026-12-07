@@ -365,7 +365,10 @@ static void ApolloActionsApplyChromeToView(UIView *view, BOOL blueDone) {
 @property (nonatomic) BOOL geometryDeferred;
 @property (nonatomic) BOOL needsAnimationSettlement;
 @property (nonatomic) BOOL collapseWhenAnimationEnds;
+// Set while the page's title has no room beside its pinned actions.
+@property (nonatomic) BOOL collapsedForRoom;
 - (BOOL)collapseEnabled;
+- (BOOL)collapseEnabledByPreference;
 - (void)prepareItems:(NSArray<UIBarButtonItem *> *)items;
 - (BOOL)deferGeometryUpdate;
 - (void)adoptRebuiltContentDuringNativeMenu;
@@ -1647,12 +1650,17 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
 }
 
 @implementation ApolloNavigationActionsOwner
-- (BOOL)collapseEnabled {
+- (BOOL)collapseEnabledByPreference {
     // On Duo, Inbox's added ellipsis is a disclosure, not an Apollo More menu.
     // It must remain toggleable even when other pages keep their actions
     // expanded. Regular phones follow Collapse Navigation Actions, as on main.
     return sCollapseNavigationActions || (ApolloDeviceIsDuo() &&
         [NSStringFromClass(self.controller.class) isEqualToString:@"Apollo.InboxViewController"]);
+}
+- (BOOL)collapseEnabled {
+    // Duo's trailing rail stacks the actions away from the title.
+    BOOL forRoom = self.collapsedForRoom && !ApolloActionsHasTrailingTabRail();
+    return forRoom || [self collapseEnabledByPreference];
 }
 - (instancetype)init {
     self = [super init];
@@ -2426,6 +2434,35 @@ CGRect ApolloNavigationActionsExpandedFrame(UINavigationBar *bar) {
         }
     }
     return result;
+}
+
+CGRect ApolloNavigationActionsPinnedFrame(UINavigationBar *bar) {
+    ApolloNavigationActionsOwner *owner = ApolloActionsOwner(bar.topItem, NO);
+    if (!owner || [owner collapseEnabledByPreference]) return CGRectNull;
+    CGRect result = CGRectNull;
+    for (ApolloNavigationActionsStrip *strip in owner.strips) {
+        if (![strip isDescendantOfView:bar]) continue;
+        // More is trailing-anchored, so its edge holds when collapsed.
+        CGRect rect = [strip convertRect:strip.bounds toView:bar];
+        rect = CGRectMake(CGRectGetMaxX(rect) - strip.expandedWidth,
+            CGRectGetMidY(rect) - 22, strip.expandedWidth, 44);
+        result = CGRectIsNull(result) ? rect : CGRectUnion(result, rect);
+    }
+    return result;
+}
+
+void ApolloNavigationActionsSetCollapsedForRoom(UINavigationBar *bar, BOOL collapse) {
+    ApolloNavigationActionsOwner *owner = ApolloActionsOwner(bar.topItem, NO);
+    if (!owner || owner.collapsedForRoom == collapse) return;
+    owner.collapsedForRoom = collapse;
+    // A page that starts expanded scans before its list reaches the window, so
+    // scroll would never collapse it. Rescan on the next expansion, as a page
+    // that starts collapsed does.
+    if (collapse) owner.scrollRegistrationRoot = nil;
+    ApolloLog(@"[NavigationActions] %@ %@ its actions: the title %@ beside them",
+              NSStringFromClass(owner.controller.class), collapse ? @"collapsed" : @"expanded",
+              collapse ? @"has no room" : @"fits again");
+    ApolloNavigationActionsRefresh(bar);
 }
 
 NSArray<UIView *> *ApolloNavigationActionsManagedRoots(UINavigationBar *bar) {
