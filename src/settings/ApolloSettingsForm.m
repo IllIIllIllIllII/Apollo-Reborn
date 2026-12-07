@@ -784,14 +784,13 @@ static void ApolloSFAddPath(NSMutableDictionary<NSNumber *, NSMutableArray<NSInd
 
 // Measures the plain footers that are not on screen, so the pass that adopts
 // them runs now rather than one by one as each scrolls in (see "section footer
-// heights"). A footer the table built and willDisplayFooterView: styled gives
-// the font, wrapping width and padding every plain footer here shares, so only
-// the text differs: its height less its own text's, plus each other text's,
-// measured on a label of our own. The table's footer is only read. Writing
-// other texts into its label, even when the label's own text was put back
-// straight away, left the view showing the last of them once UIKit reused it
-// for another section: on Duo, back on Settings from another tab, Interface's
-// Tab Bar footer was drawn over Menus.
+// heights"). Every plain footer here shares the font, wrapping width and
+// padding of one the table built and willDisplayFooterView: styled, so another
+// text's height is that footer's padding plus the text measured on a label of
+// our own. It can land a pixel off UIKit's own measure, under the 0.5pt the
+// adopt pass corrects. The table's footer is only read: once its label had
+// held other texts, UIKit reused the view for another section without its
+// text (on Duo, Interface's Tab Bar footer was drawn over Menus).
 // Returns YES when a footer the table sizes from the form got a new height.
 - (BOOL)apollo_sf_measureFootersAheadInTableView:(UITableView *)tableView sections:(NSInteger)sections {
     NSMutableIndexSet *pending = nil;
@@ -822,7 +821,7 @@ static void ApolloSFAddPath(NSMutableDictionary<NSNumber *, NSMutableArray<NSInd
     probe.lineBreakMode = source.lineBreakMode;
     CGFloat (^textHeight)(NSString *) = ^CGFloat(NSString *text) {
         probe.text = text;
-        return ceil([probe sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height);
+        return [probe sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height;
     };
     CGFloat padding = templateHeight - textHeight(source.text);
 
