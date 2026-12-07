@@ -588,11 +588,14 @@ static id ApolloDuoFeedLayoutSpec(id spec, CGFloat availableWidth, ApolloDuoFeed
     CGFloat availableWidth = range.max.width;
     ApolloDuoFeedGeometry *geometry = ApolloDuoCommentsPrepareCell(self, &range);
     id spec = %orig(range);
-    // Post & Thread shows a link post's page beside its comments; the header
-    // keeps its title, details and actions but leaves out the link card.
+    // Post & Thread shows a link post's page, or a text post's text, beside
+    // its comments; the header keeps its title, details and actions but leaves
+    // out the link card or the text.
     if (ApolloDuoPostSplitDropsLinkCard(self)) {
         id card = ApolloDuoMediaObjectIvar(self, "linkButtonNode");
         if (card) spec = ApolloDuoSpecLeavingOut(spec, card);
+        id body = ApolloDuoMediaObjectIvar(self, "bodyNode");
+        if (body) spec = ApolloDuoSpecLeavingOut(spec, body);
     }
     return ApolloDuoFeedLayoutSpec(spec, availableWidth, geometry);
 }

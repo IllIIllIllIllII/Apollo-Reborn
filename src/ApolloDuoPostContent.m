@@ -8,6 +8,7 @@
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
+#import "ApolloDuoSplitView.h"
 #import "ApolloCommon.h"
 #import <SafariServices/SafariServices.h>
 #import <objc/message.h>
@@ -17,6 +18,7 @@ typedef NS_ENUM(NSInteger, ApolloDuoPostContentKind) {
     ApolloDuoPostContentKindNone = 0,
     ApolloDuoPostContentKindMedia,
     ApolloDuoPostContentKindWeb,
+    ApolloDuoPostContentKindText,
 };
 
 // On an RDKLink: its ApolloDuoPostContentKind, worked out once.
@@ -91,13 +93,22 @@ static ApolloGalleryFeed *ApolloDuoPostMediaFeed(id link) {
     return seeded && feed.items.count ? feed : nil;
 }
 
+// A text post with words to read (a poll with no text has none).
+static BOOL ApolloDuoPostHasText(id link) {
+    if (!ApolloDuoPostIsSelf(link)) return NO;
+    NSString *text = ApolloDuoPostObject(link, @selector(selfText));
+    return [text isKindOfClass:NSString.class]
+        && [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
+}
+
 static ApolloDuoPostContentKind ApolloDuoPostContentKindForLink(id link, ApolloGalleryFeed **feedOut) {
     if (!link) return ApolloDuoPostContentKindNone;
     NSNumber *cached = objc_getAssociatedObject(link, &kApolloDuoPostContentKindKey);
     if (cached && !feedOut) return (ApolloDuoPostContentKind)cached.integerValue;
     ApolloGalleryFeed *feed = ApolloDuoPostMediaFeed(link);
     ApolloDuoPostContentKind kind = feed ? ApolloDuoPostContentKindMedia
-        : ApolloDuoPostWebURL(link) ? ApolloDuoPostContentKindWeb : ApolloDuoPostContentKindNone;
+        : ApolloDuoPostWebURL(link) ? ApolloDuoPostContentKindWeb
+        : ApolloDuoPostHasText(link) ? ApolloDuoPostContentKindText : ApolloDuoPostContentKindNone;
     // A post opened from a link has its JSON only once its comments load, so
     // nothing to show isn't final until then.
     if (kind != ApolloDuoPostContentKindNone || ApolloGallerySourcePostForLink(link))
@@ -133,7 +144,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     return stored ? [stored boolValue] : YES;
 }
 
-@interface ApolloDuoPostContentViewController () <SFSafariViewControllerDelegate, UIGestureRecognizerDelegate>
+@interface ApolloDuoPostContentViewController () <SFSafariViewControllerDelegate, UIGestureRecognizerDelegate, UITextViewDelegate>
 @property(nonatomic, strong) UIPanGestureRecognizer *edgePan;
 @property(nonatomic, weak, readwrite) id link;
 @property(nonatomic, readwrite) BOOL showsMedia;
@@ -143,6 +154,9 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 @property(nonatomic, strong) ApolloGalleryImageRequest *coverRequest;
 @property(nonatomic, strong) NSURL *pageURL;
 @property(nonatomic, strong) SFSafariViewController *safari;
+// A text post's title and text.
+@property(nonatomic) BOOL showsText;
+@property(nonatomic, strong) UITextView *textView;
 // Tap to Load: the post's headline and preview until a tap loads the page.
 @property(nonatomic, strong) UIView *linkPreview;
 @property(nonatomic, strong) ApolloGalleryImageRequest *linkPreviewRequest;
@@ -172,7 +186,8 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     content.feed = kind == ApolloDuoPostContentKindMedia ? feed : nil;
     content.showsMedia = content.feed != nil;
     content.pageURL = content.feed ? nil : ApolloDuoPostWebURL(link);
-    if (!content.feed && !content.pageURL) return nil;
+    content.showsText = !content.feed && !content.pageURL && kind == ApolloDuoPostContentKindText;
+    if (!content.feed && !content.pageURL && !content.showsText) return nil;
     return content;
 }
 
@@ -191,6 +206,9 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
         // until it is tapped; the column does the same before playing anything.
         if (first.shouldBlurThumbnail) [self installCover:first];
         else [self embedViewer];
+    } else if (self.showsText) {
+        self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
+        [self installText];
     } else {
         self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
         if (sDuoPostLinksLoadAutomatically) [self installSafari];
@@ -323,6 +341,124 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     }];
 }
 
+#pragma mark Text
+
+// Reddit's HTML for the text, entity-escaped as the API sends it, read into
+// attributed text with the reading font and the theme's colors. Its sizes are
+// relative to the HTML reader's 12pt body, so headings stay larger. nil when
+// there is no HTML (the plain text shows instead).
+static NSAttributedString *ApolloDuoPostTextBody(id link, UIFont *bodyFont, UIColor *textColor) {
+    NSString *html = ApolloDuoPostObject(link, @selector(selfTextHTML));
+    if (![html isKindOfClass:NSString.class] || !html.length) return nil;
+    if ([html hasPrefix:@"&lt;"]) {
+        NSArray<NSArray<NSString *> *> *entities = @[@[@"&lt;", @"<"], @[@"&gt;", @">"], @[@"&quot;", @"\""],
+                                                     @[@"&#39;", @"'"], @[@"&amp;", @"&"]];
+        for (NSArray<NSString *> *pair in entities) html = [html stringByReplacingOccurrencesOfString:pair[0] withString:pair[1]];
+    }
+    NSData *data = [html dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *options = @{NSDocumentTypeDocumentAttribute: NSHTMLTextDocumentType,
+                              NSCharacterEncodingDocumentAttribute: @(NSUTF8StringEncoding)};
+    NSMutableAttributedString *body = [[NSMutableAttributedString alloc] initWithData:data options:options
+                                                                   documentAttributes:nil error:nil];
+    if (!body.length) return nil;
+    // The reader ends with paragraph breaks that leave a gap under the text.
+    while (body.length && [NSCharacterSet.newlineCharacterSet characterIsMember:[body.string characterAtIndex:body.length - 1]])
+        [body deleteCharactersInRange:NSMakeRange(body.length - 1, 1)];
+    NSRange all = NSMakeRange(0, body.length);
+    [body enumerateAttribute:NSFontAttributeName inRange:all options:0 usingBlock:^(UIFont *font, NSRange range, __unused BOOL *stop) {
+        CGFloat size = round(bodyFont.pointSize * (font ? font.pointSize : 12) / 12);
+        UIFontDescriptorSymbolicTraits traits = font.fontDescriptor.symbolicTraits
+            & (UIFontDescriptorTraitBold | UIFontDescriptorTraitItalic | UIFontDescriptorTraitMonoSpace);
+        UIFont *styled = (traits & UIFontDescriptorTraitMonoSpace)
+            ? [UIFont monospacedSystemFontOfSize:size * 0.9 weight:UIFontWeightRegular]
+            : [bodyFont fontWithSize:size];
+        UIFontDescriptor *descriptor = [styled.fontDescriptor fontDescriptorWithSymbolicTraits:
+            styled.fontDescriptor.symbolicTraits | (traits & (UIFontDescriptorTraitBold | UIFontDescriptorTraitItalic))];
+        [body addAttribute:NSFontAttributeName value:descriptor ? [UIFont fontWithDescriptor:descriptor size:size] : styled range:range];
+    }];
+    [body removeAttribute:NSForegroundColorAttributeName range:all];
+    [body removeAttribute:NSBackgroundColorAttributeName range:all];
+    [body addAttribute:NSForegroundColorAttributeName value:textColor range:all];
+    return body;
+}
+
+// The post's title and text, scrolling on its own beside the comments. The
+// comments header leaves the text out meanwhile (ApolloMediaHinge).
+- (void)installText {
+    id link = self.link;
+    UIColor *textColor = ApolloThemeRuntimeColor(ApolloThemeTokenLabel) ?: UIColor.labelColor;
+    UIFont *bodyFont = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    UIFont *titleFont = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle3];
+    UIFontDescriptor *bold = [titleFont.fontDescriptor fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
+    if (bold) titleFont = [UIFont fontWithDescriptor:bold size:titleFont.pointSize];
+
+    NSMutableAttributedString *text = [NSMutableAttributedString new];
+    NSString *title = ApolloDuoPostObject(link, @selector(title));
+    if ([title isKindOfClass:NSString.class] && title.length) {
+        NSMutableParagraphStyle *titleStyle = [NSMutableParagraphStyle new];
+        titleStyle.paragraphSpacing = 12;
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:[title stringByAppendingString:@"\n"] attributes:@{
+            NSFontAttributeName: titleFont, NSForegroundColorAttributeName: textColor, NSParagraphStyleAttributeName: titleStyle}]];
+    }
+    NSAttributedString *body = ApolloDuoPostTextBody(link, bodyFont, textColor);
+    if (!body) {
+        NSString *plain = ApolloDuoPostObject(link, @selector(selfText));
+        body = [[NSAttributedString alloc] initWithString:[plain isKindOfClass:NSString.class] ? plain : @"" attributes:@{
+            NSFontAttributeName: bodyFont, NSForegroundColorAttributeName: textColor}];
+    }
+    [text appendAttributedString:body];
+
+    UITextView *textView = [[UITextView alloc] initWithFrame:self.view.bounds];
+    textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    textView.editable = NO;
+    textView.selectable = YES;
+    textView.backgroundColor = UIColor.clearColor;
+    textView.alwaysBounceVertical = YES;
+    textView.adjustsFontForContentSizeCategory = NO;
+    textView.textContainerInset = UIEdgeInsetsMake(16, 16, 24, 16);
+    textView.linkTextAttributes = @{NSForegroundColorAttributeName:
+        ApolloThemeRuntimeColor(ApolloThemeTokenLink) ?: ApolloThemeAccentColor() ?: self.view.tintColor};
+    textView.attributedText = text;
+    textView.delegate = self;
+    [self.view insertSubview:textView atIndex:0];
+    self.textView = textView;
+    ApolloLog(@"[DuoPostContent] showing the post's text (%lu characters)", (unsigned long)text.length);
+}
+
+// A link in the text opens as it would in the post: Reddit's through Apollo's
+// router (onto this post's stack), anything else in the in-app browser.
+- (void)openTextLink:(NSURL *)url {
+    if (!url) return;
+    NSString *host = url.host.lowercaseString;
+    BOOL reddit = [host isEqualToString:@"reddit.com"] || [host hasSuffix:@".reddit.com"]
+        || [host isEqualToString:@"redd.it"] || [host hasSuffix:@".redd.it"];
+    if (!url.host.length && [url.path hasPrefix:@"/"]) {
+        url = [NSURL URLWithString:url.absoluteString relativeToURL:[NSURL URLWithString:@"https://www.reddit.com"]].absoluteURL;
+        reddit = url != nil;
+    }
+    if (!url) return;
+    if (reddit) {
+        ApolloDuoSplitNoteLinkSource(self.textView);
+        if (ApolloRouteURLThroughApp(url)) return;
+    }
+    ApolloPresentWebURLFromViewController(self, url);
+}
+
+- (UIAction *)textView:(UITextView *)textView primaryActionForTextItem:(UITextItem *)textItem
+         defaultAction:(UIAction *)defaultAction API_AVAILABLE(ios(17.0)) {
+    if (textItem.contentType != UITextItemContentTypeLink) return defaultAction;
+    NSURL *url = textItem.link;
+    __weak ApolloDuoPostContentViewController *weakSelf = self;
+    return [UIAction actionWithHandler:^(__unused UIAction *action) { [weakSelf openTextLink:url]; }];
+}
+
+- (BOOL)textView:(UITextView *)textView shouldInteractWithURL:(NSURL *)url inRange:(NSRange)range
+     interaction:(UITextItemInteraction)interaction {
+    if (interaction != UITextItemInteractionInvokeDefaultAction) return YES;
+    [self openTextLink:url];
+    return NO;
+}
+
 #pragma mark Web
 
 // Apollo's in-app browser is Safari's own view controller; the column embeds
@@ -342,9 +478,24 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     ApolloLog(@"[DuoPostContent] loading the post's page in Safari (reader %d)", configuration.entersReaderIfAvailable);
 }
 
-// Done leaves the post, as it leaves Apollo's in-app browser.
+// Safari's close button closes the page, not the post: the column goes back
+// to the link's preview and its Load Page button, as Tap to Load starts.
 - (void)safariViewControllerDidFinish:(SFSafariViewController *)controller {
-    if (self.done) self.done();
+    SFSafariViewController *safari = self.safari;
+    if (!safari || controller != safari) return;
+    self.safari = nil;
+    [self installLinkPreview];
+    UIView *preview = self.linkPreview;
+    [self.view insertSubview:preview aboveSubview:safari.view];
+    preview.alpha = 0;
+    [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.2 animations:^{
+        preview.alpha = 1;
+    } completion:^(__unused BOOL finished) {
+        [safari willMoveToParentViewController:nil];
+        [safari.view removeFromSuperview];
+        [safari removeFromParentViewController];
+    }];
+    ApolloLog(@"[DuoPostContent] closed the page; showing the link's preview");
 }
 
 // The picture Reddit made of the page, as a large-thumbnail card shows it:

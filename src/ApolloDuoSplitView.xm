@@ -2275,7 +2275,7 @@ static BOOL ApolloDuoPostContentSplitOn(void) {
 
 // Feed pages keep the rail's width beside them whether or not they are on top,
 // so opening and closing a post never re-measures the feed. So does a post
-// that shows whole (in Post & Thread a text post with no pictures, or any post
+// that shows whole (in Post & Thread a text post with no text or pictures, or any post
 // while Split View is off; in Feed & Thread any post on the feed's own stack),
 // which keeps the rail beside it. Every other page uses the full width.
 static char kDuoFeedRailInset;
@@ -2618,9 +2618,9 @@ void ApolloDuoPostSplitDisplayCell(UITableView *table, UITableViewCell *cell, NS
     objc_setAssociatedObject(cell, &kDuoPostSplitHiddenCell, hide ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-// A link post's header leaves out its link card while the left column shows
-// the page (ApolloMediaHinge reads this while laying the header out, off the
-// main thread, through the cell's owning table node).
+// A link post's header leaves out its link card, and a text post's its text,
+// while the left column shows them (ApolloMediaHinge reads this while laying
+// the header out, off the main thread, through the cell's owning table node).
 static char kDuoPostSplitDropsLinkCard;
 BOOL ApolloDuoPostSplitDropsLinkCard(id headerCellNode) {
     static SEL owningNode;
@@ -2630,10 +2630,10 @@ BOOL ApolloDuoPostSplitDropsLinkCard(id headerCellNode) {
     return tableNode && [objc_getAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard) boolValue];
 }
 
-// A link post's header leaves its link card out beside the page. Set this
-// before the column's width changes: that re-measures every row, the header
-// included, and a separate relayout here would measure it at the old width
-// after that, and win.
+// A link or text post's header leaves its link card or text out beside the
+// column. Set this before the column's width changes: that re-measures every
+// row, the header included, and a separate relayout here would measure it at
+// the old width after that, and win.
 static void ApolloDuoPostContentDropLinkCard(UIViewController *page, BOOL drop) {
     UITableView *table = ApolloDuoSplitFindTable(page.viewIfLoaded);
     id tableNode = [table respondsToSelector:@selector(tableNode)] ? ((id (*)(id, SEL))objc_msgSend)(table, @selector(tableNode)) : nil;
@@ -2800,13 +2800,6 @@ static BOOL ApolloDuoPostContentInstall(ApolloDuoSplitHost *host, UIViewControll
     [host addChildViewController:content];
     // Above the columns, under the drawer and the feed rail.
     [host.view insertSubview:content.view aboveSubview:host.split.view];
-    // Safari's Done leaves the post, as it leaves Apollo's in-app browser.
-    __weak ApolloDuoSplitHost *weakDoneHost = host;
-    __weak UIViewController *weakPage = page;
-    content.done = ^{
-        UINavigationController *feed = weakDoneHost.postsNavigation;
-        if (weakPage && feed.topViewController == weakPage && !feed.transitionCoordinator) [feed popViewControllerAnimated:YES];
-    };
     // The column covers the feed's leading edge, so its edge pan runs
     // Apollo's interactive Back on the feed, as the rail's swipe does.
     __weak UINavigationController *weakFeed = host.postsNavigation;

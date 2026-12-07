@@ -8,8 +8,8 @@ NS_ASSUME_NONNULL_BEGIN
 // GIFs) and text posts with pictures play in Gallery View's own pager,
 // embedded; link posts load their page in Safari's view controller, as
 // Apollo's in-app browser does, or with Link Posts set to Tap to Load show
-// their headline and preview until tapped. A text post with no pictures has nothing to
-// show there and keeps the feed rail beside it instead.
+// their headline and preview until tapped. A text post with no pictures shows
+// its title and text there; one with neither keeps the feed rail beside it.
 @interface ApolloDuoPostContentViewController : UIViewController
 /// Whether `link` (an RDKLink) has content for the left column. Cached per link.
 + (BOOL)hasContentForLink:(nullable id)link;
@@ -31,8 +31,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// Ends a Back swipe from the column's edge as cancelled; the host calls it
 /// before taking the column off screen.
 - (void)cancelEdgeBack;
-/// Safari's Done button: the host goes Back from the post.
-@property(nonatomic, copy, nullable) void (^done)(void);
 /// Runs for every state of a rightward swipe on the column (from its leading
 /// edge, the one it covers for the page beneath it, or anywhere on media that
 /// doesn't take it): the host drives that page's Back with it, as the Duo's
