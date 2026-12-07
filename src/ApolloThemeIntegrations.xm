@@ -289,7 +289,7 @@ static void ApplyAccentImageNode(id cell) {
 // the node's own %orig restores its color on release. Apollo's Texture predates
 // dynamic colors and resolves a node background with the ambient traits, which
 // during a touch are the system's light/dark rather than Apollo's window, so
-// resolve it against the cell's view first (#1759).
+// resolve it against the cell's view first.
 static void ApplyNodeHighlight(id node, BOOL highlighted) {
     if (!ApolloThemeRuntimeIsActive() || !highlighted) return;
     UIColor *sel = SelectionToken();
