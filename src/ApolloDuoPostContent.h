@@ -20,12 +20,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, weak, readonly, nullable) id link;
 /// YES for media, NO for a web page.
 @property(nonatomic, readonly) BOOL showsMedia;
-/// YES when it shows text or a live widget the comments header leaves out:
-/// a text or interactive post's, or the text under a media post's pictures.
-@property(nonatomic, readonly) BOOL showsBody;
-/// YES when the comments header leaves something out for it: a link card or
-/// the post's body.
-@property(nonatomic, readonly) BOOL takesHeaderContent;
 /// Set before the column appears, from the feed card the post opened from, so
 /// the column picks up from it: the album page the card was on, the pictures
 /// it shows (by item), and the video it was playing.
@@ -43,6 +37,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// doesn't take it): the host drives that page's Back with it, as the Duo's
 /// own Back swipe does.
 @property(nonatomic, copy, nullable) void (^edgeBack)(UIPanGestureRecognizer *pan);
+/// Where the comments beside the column start (below the floating buttons),
+/// in the column's coordinates: the post's text starts level with its title.
+@property(nonatomic) CGFloat contentTop;
 @end
 
 /// The comments header of `link` (an RDKLink) left `body` (its text or its

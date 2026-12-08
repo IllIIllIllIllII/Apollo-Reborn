@@ -34,6 +34,12 @@ static BOOL ApolloDuoPostIsSelf(id link) {
     return [link respondsToSelector:selector] && ((BOOL (*)(id, SEL))objc_msgSend)(link, selector);
 }
 
+// The post's fullname: a post reloaded with its comments is a new RDKLink.
+static NSString *ApolloDuoPostKey(id link) {
+    NSString *name = ApolloDuoPostObject(link, @selector(fullName));
+    return [name isKindOfClass:NSString.class] && name.length ? name : nil;
+}
+
 // A page for the column: an http(s) address off Reddit's own hosts. Reddit's
 // posts, galleries and media open in Apollo, never in a browser.
 static NSURL *ApolloDuoPostWebURL(id link) {
@@ -50,7 +56,7 @@ static NSURL *ApolloDuoPostWebURL(id link) {
 
 // The post's media as Gallery View items, from the JSON Apollo parsed it from:
 // one item for an image, video or GIF, one per picture for a gallery. A text
-// post's pictures stay in its text.
+// post's pictures stay in its text, and a media post's text in the header.
 static ApolloGalleryFeed *ApolloDuoPostMediaFeed(id link) {
     NSDictionary *post = link ? ApolloGallerySourcePostForLink(link) : nil;
     if (!post) return nil;
@@ -62,15 +68,12 @@ static ApolloGalleryFeed *ApolloDuoPostMediaFeed(id link) {
     return seeded && feed.items.count ? feed : nil;
 }
 
-// A post with words to read under it (a poll with no text has none).
-static BOOL ApolloDuoPostHasBodyText(id link) {
+// A text post with words to read (a poll with no text has none).
+static BOOL ApolloDuoPostHasText(id link) {
+    if (!ApolloDuoPostIsSelf(link)) return NO;
     NSString *text = ApolloDuoPostObject(link, @selector(selfText));
     return [text isKindOfClass:NSString.class]
         && [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
-}
-
-static BOOL ApolloDuoPostHasText(id link) {
-    return ApolloDuoPostIsSelf(link) && ApolloDuoPostHasBodyText(link);
 }
 
 static ApolloDuoPostContentKind ApolloDuoPostContentKindForLink(id link, ApolloGalleryFeed **feedOut) {
@@ -128,14 +131,10 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 @property(nonatomic, strong) ApolloGalleryImageRequest *coverRequest;
 @property(nonatomic, strong) NSURL *pageURL;
 @property(nonatomic, strong) SFSafariViewController *safari;
-// A text or interactive post's body, or the text under a media post's
-// pictures, borrowed from the comments header.
+// A text or interactive post's body, borrowed from the comments header.
 @property(nonatomic, readwrite) BOOL showsBody;
 @property(nonatomic, strong) id bodyScrollNode;
-// Where the pager or its cover goes: the column itself, or above the text,
-// with its height as a share of the column's width.
-@property(nonatomic, strong) UIView *mediaHost;
-@property(nonatomic) CGFloat mediaRatio;
+@property(nonatomic, copy) NSString *postKey;
 // Tap to Load: the post's headline and preview until a tap loads the page.
 @property(nonatomic, strong) UIView *linkPreview;
 @property(nonatomic, strong) ApolloGalleryImageRequest *linkPreviewRequest;
@@ -148,15 +147,10 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 @property(nonatomic, weak) AVPlayerItem *feedPlayerItem;
 @property(nonatomic) CMTime feedPlaybackTime;
 - (void)adoptBody:(id)body;
-- (void)layoutMediaHost;
 - (void)releaseBody;
 @end
 
 @implementation ApolloDuoPostContentViewController
-
-- (BOOL)takesHeaderContent {
-    return !self.showsMedia || self.showsBody;
-}
 
 + (BOOL)hasContentForLink:(id)link {
     return ApolloDuoPostContentKindForLink(link, NULL) != ApolloDuoPostContentKindNone;
@@ -169,11 +163,11 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     if (kind == ApolloDuoPostContentKindMedia && !feed) feed = ApolloDuoPostMediaFeed(link);
     ApolloDuoPostContentViewController *content = [[self alloc] initWithNibName:nil bundle:nil];
     content.link = link;
+    content.postKey = ApolloDuoPostKey(link);
     content.feed = kind == ApolloDuoPostContentKindMedia ? feed : nil;
     content.showsMedia = content.feed != nil;
     content.pageURL = content.feed ? nil : ApolloDuoPostWebURL(link);
-    content.showsBody = content.feed ? ApolloDuoPostHasBodyText(link)
-        : !content.pageURL && kind == ApolloDuoPostContentKindText;
+    content.showsBody = !content.feed && !content.pageURL && kind == ApolloDuoPostContentKindText;
     if (!content.feed && !content.pageURL && !content.showsBody) return nil;
     return content;
 }
@@ -188,14 +182,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     [super viewDidLoad];
     self.view.clipsToBounds = YES;
     if (self.showsMedia) {
-        // With text under it, the media sits at the top of the text's scroll.
-        if (self.showsBody) {
-            self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
-            [self installBody];
-        } else {
-            self.view.backgroundColor = UIColor.blackColor;
-        }
-        if (!self.mediaHost) self.mediaHost = self.view;
+        self.view.backgroundColor = UIColor.blackColor;
         ApolloGalleryItem *first = self.feed.items.firstObject;
         // Apollo blurs NSFW (per the account and Tag Filters) and spoiler media
         // until it is tapped; the column does the same before playing anything.
@@ -226,7 +213,6 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     CGRect bounds = self.view.bounds;
     CGFloat hairline = 1 / (self.view.window.screen.scale ?: UIScreen.mainScreen.scale);
     self.edge.frame = CGRectMake(CGRectGetMaxX(bounds) - hairline, 0, hairline, bounds.size.height);
-    [self layoutMediaHost];
     [self.view bringSubviewToFront:self.edge];
 }
 
@@ -270,18 +256,16 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
         ApolloFeedMediaMenuSessionDidEnd(session);
     };
     [self addChildViewController:viewer];
-    UIView *mediaHost = self.mediaHost ?: self.view;
-    viewer.view.frame = mediaHost.bounds;
+    viewer.view.frame = self.view.bounds;
     viewer.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [mediaHost insertSubview:viewer.view atIndex:0];
+    [self.view insertSubview:viewer.view atIndex:0];
     [viewer didMoveToParentViewController:self];
     self.viewer = viewer;
     ApolloLog(@"[DuoPostContent] showing %lu media item(s)", (unsigned long)self.feed.items.count);
 }
 
 - (void)installCover:(ApolloGalleryItem *)item {
-    UIView *mediaHost = self.mediaHost ?: self.view;
-    UIView *cover = [[UIView alloc] initWithFrame:mediaHost.bounds];
+    UIView *cover = [[UIView alloc] initWithFrame:self.view.bounds];
     cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     cover.backgroundColor = UIColor.blackColor;
     UIImageView *thumbnail = [[UIImageView alloc] initWithFrame:cover.bounds];
@@ -318,7 +302,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     cover.accessibilityTraits = UIAccessibilityTraitButton;
     cover.accessibilityHint = @"Shows the media";
     [cover addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(reveal)]];
-    [mediaHost addSubview:cover];
+    [self.view addSubview:cover];
     self.cover = cover;
     if (item.thumbnailURL) {
         self.coverRequest = [ApolloGalleryImageLoader.sharedLoader loadThumbnailAtURL:item.thumbnailURL completion:^(UIImage *image) {
@@ -331,7 +315,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     UIView *cover = self.cover;
     self.cover = nil;
     [self embedViewer];
-    [cover.superview bringSubviewToFront:cover];
+    [self.view bringSubviewToFront:cover];
     [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.2 animations:^{
         cover.alpha = 0;
     } completion:^(__unused BOOL finished) {
@@ -343,8 +327,8 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 
 // The post's body moves here from the comments header, as Apollo built it:
 // its text (Apollo's own markdown node, so the fonts, text size, spoilers,
-// tables, inline pictures and link taps are the post's), under a media post's
-// pager when it has one, or an interactive post's live widget. The header leaves it out of its layout meanwhile
+// tables, inline pictures and link taps are the post's), or an interactive
+// post's live widget. The header leaves it out of its layout meanwhile
 // (ApolloMediaHinge) and offers it here each time it lays out; Texture moves
 // it back into the header once the header includes it again.
 
@@ -369,19 +353,13 @@ static Class ApolloDuoPostBodyScrollNodeClass(void) {
 
 static char kApolloDuoPostBodyLinkKey;
 static char kApolloDuoPostBodyNodeKey;
-// The node holding a media post's pager above its text, and its height as a
-// share of the column's width.
-static char kApolloDuoPostMediaNodeKey;
-static char kApolloDuoPostMediaRatioKey;
 
-typedef struct { NSInteger unit; CGFloat value; } ApolloDuoPostDimension;
-
-static void ApolloDuoPostSetNodeHeight(id node, CGFloat height) {
-    id style = ((id (*)(id, SEL))objc_msgSend)(node, @selector(style));
-    ApolloDuoPostDimension points = { 1, height };
-    if ([style respondsToSelector:@selector(setHeight:)])
-        ((void (*)(id, SEL, ApolloDuoPostDimension))objc_msgSend)(style, @selector(setHeight:), points);
+static BOOL ApolloDuoPostBodyIsText(id body) {
+    return ApolloClassMarkdownNode && [body isKindOfClass:ApolloClassMarkdownNode];
 }
+// Bodies the comments headers have left out, by post, until they take them
+// back: a column that loads after its header laid out finds its body here.
+static NSMapTable *sApolloDuoPostOfferedBodies;
 static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColumns;
 
 - (void)installBody {
@@ -403,39 +381,14 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
                                                   UISwipeGestureRecognizerDirectionUp | UISwipeGestureRecognizerDirectionDown);
     // Texture may lay this out off the main thread: it reads the body from
     // the node itself, never from the controller.
-    if (self.showsMedia && ApolloClassASDisplayNode) {
-        // The first picture's shape, no taller than the column is wide by a
-        // fifth (a tall picture fits inside, letterboxed, as on the feed).
-        CGSize pixels = self.feed.items.firstObject.pixelSize;
-        CGFloat ratio = pixels.width > 0 && pixels.height > 0 ? pixels.height / pixels.width : 0.75;
-        id media = [ApolloClassASDisplayNode new];
-        // Only keeps the space; a layer, so it never takes the pager's touches.
-        ((void (*)(id, SEL, BOOL))objc_msgSend)(media, @selector(setLayerBacked:), YES);
-        objc_setAssociatedObject(scroll, &kApolloDuoPostMediaNodeKey, media, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(scroll, &kApolloDuoPostMediaRatioKey, @(MIN(MAX(ratio, 0.4), 1.2)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        self.mediaRatio = MIN(MAX(ratio, 0.4), 1.2);
-    }
-    id (^spec)(id, ApolloDuoPostSizeRange) = ^id(id node, ApolloDuoPostSizeRange range) {
+    id (^spec)(id, ApolloDuoPostSizeRange) = ^id(id node, __unused ApolloDuoPostSizeRange range) {
         id body = objc_getAssociatedObject(node, &kApolloDuoPostBodyNodeKey);
-        id media = objc_getAssociatedObject(node, &kApolloDuoPostMediaNodeKey);
         Class stackClass = ApolloClassASStackLayoutSpec;
-        NSMutableArray *children = [NSMutableArray arrayWithCapacity:2];
-        if (media) {
-            CGFloat width = isfinite(range.max.width) ? range.max.width : 0;
-            ApolloDuoPostSetNodeHeight(media, round(width * [objc_getAssociatedObject(node, &kApolloDuoPostMediaRatioKey) doubleValue]));
-            [children addObject:media];
-        }
-        if (body) {
-            // A widget runs edge to edge, as in the post; text gets the margins.
-            BOOL text = ApolloClassMarkdownNode && [body isKindOfClass:ApolloClassMarkdownNode];
-            UIEdgeInsets insets = text ? UIEdgeInsetsMake(16, 16, 24, 16) : UIEdgeInsetsMake(12, 0, 24, 0);
-            [children addObject:((id (*)(id, SEL, UIEdgeInsets, id))objc_msgSend)(insetClass,
-                @selector(insetLayoutSpecWithInsets:child:), insets, body)];
-        }
-        if (!stackClass) return children.firstObject;
-        // Vertical, from the top, stretched to the column's width.
-        return ((id (*)(id, SEL, unsigned char, CGFloat, unsigned char, unsigned char, NSArray *))objc_msgSend)(stackClass,
-            @selector(stackLayoutSpecWithDirection:spacing:justifyContent:alignItems:children:), 0, 0, 0, 3, children);
+        if (!body) return stackClass ? [stackClass new] : nil;
+        // A widget runs edge to edge, as in the post; text gets the margins.
+        UIEdgeInsets insets = ApolloDuoPostBodyIsText(body) ? UIEdgeInsetsMake(16, 24, 32, 24) : UIEdgeInsetsMake(12, 0, 24, 0);
+        return ((id (*)(id, SEL, UIEdgeInsets, id))objc_msgSend)(insetClass,
+            @selector(insetLayoutSpecWithInsets:child:), insets, body);
     };
     ((void (*)(id, SEL, id))objc_msgSend)(scroll, @selector(setLayoutSpecBlock:), spec);
     UIView *view = ((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view));
@@ -445,28 +398,32 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
     if ([view isKindOfClass:UIScrollView.class]) ((UIScrollView *)view).alwaysBounceVertical = YES;
     [self.view insertSubview:view atIndex:0];
     self.bodyScrollNode = scroll;
-    if (self.mediaRatio > 0) {
-        // The pager sits over the space the media node keeps at the top of
-        // the scroll, in a view sized here: Texture's views don't resize
-        // plain subviews, and the pager lays out for the size it is given.
-        UIView *mediaView = [UIView new];
-        mediaView.backgroundColor = UIColor.blackColor;
-        mediaView.clipsToBounds = YES;
-        [view addSubview:mediaView];
-        self.mediaHost = mediaView;
-        [self layoutMediaHost];
-    }
+    [self applyContentTop];
     if (!sApolloDuoPostBodyColumns) sApolloDuoPostBodyColumns = [NSHashTable weakObjectsHashTable];
     [sApolloDuoPostBodyColumns addObject:self];
-    ApolloLog(@"[DuoPostContent] waiting for the post's body");
+    // The header may have handed its body over before this column loaded.
+    id offered = self.postKey ? [sApolloDuoPostOfferedBodies objectForKey:self.postKey] : nil;
+    if (offered) [self adoptBody:offered];
+    else ApolloLog(@"[DuoPostContent] waiting for the post's body");
 }
 
-- (void)layoutMediaHost {
-    UIView *mediaView = self.mediaHost;
-    if (!mediaView || mediaView == self.view) return;
-    CGFloat width = CGRectGetWidth(self.view.bounds);
-    CGRect frame = CGRectMake(0, 0, width, round(width * self.mediaRatio));
-    if (!CGRectEqualToRect(mediaView.frame, frame)) mediaView.frame = frame;
+- (void)setContentTop:(CGFloat)contentTop {
+    if (_contentTop == contentTop) return;
+    _contentTop = contentTop;
+    [self applyContentTop];
+}
+
+- (void)applyContentTop {
+    UIView *view = self.bodyScrollNode ? ((UIView *(*)(id, SEL))objc_msgSend)(self.bodyScrollNode, @selector(view)) : nil;
+    if (![view isKindOfClass:UIScrollView.class]) return;
+    UIScrollView *scrollView = (UIScrollView *)view;
+    UIEdgeInsets insets = scrollView.contentInset;
+    if (insets.top == self.contentTop) return;
+    BOOL atTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 1;
+    insets.top = self.contentTop;
+    scrollView.contentInset = insets;
+    scrollView.verticalScrollIndicatorInsets = insets;
+    if (atTop) scrollView.contentOffset = CGPointMake(0, -scrollView.adjustedContentInset.top);
 }
 
 - (void)adoptBody:(id)body {
@@ -475,12 +432,29 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
     id current = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey);
     if (current != body) {
         objc_setAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey, body, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        ApolloLog(@"[DuoPostContent] showing the post's %@", ApolloClassMarkdownNode
-                  && [body isKindOfClass:ApolloClassMarkdownNode] ? @"text" : @"interactive widget");
+        ApolloLog(@"[DuoPostContent] showing the post's %@", ApolloDuoPostBodyIsText(body) ? @"text" : @"interactive widget");
     }
     // Also for the same body: a widget's height is set on it while the header
     // lays out, which re-measures nothing here by itself.
     ((void (*)(id, SEL))objc_msgSend)(scroll, @selector(setNeedsLayout));
+    if (current == body) return;
+    // Back from the header (after the app or the post was away), the text
+    // comes with its drawing cleared and the header's off-screen state: once
+    // it has joined the column, give it the column's state and draw it again.
+    __weak ApolloDuoPostContentViewController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ApolloDuoPostContentViewController *column = weakSelf;
+        id liveScroll = column.bodyScrollNode;
+        if (!liveScroll || objc_getAssociatedObject(liveScroll, &kApolloDuoPostBodyNodeKey) != body) return;
+        ((void (*)(id, SEL))objc_msgSend)(liveScroll, @selector(layoutIfNeeded));
+        if (((id (*)(id, SEL))objc_msgSend)(body, @selector(supernode)) != liveScroll) {
+            ApolloLog(@"[DuoPostContent] the body didn't join the column");
+            return;
+        }
+        NSUInteger state = ((NSUInteger (*)(id, SEL))objc_msgSend)(liveScroll, @selector(interfaceState));
+        ((void (*)(id, SEL, NSUInteger))objc_msgSend)(body, @selector(recursivelySetInterfaceState:), state);
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(body, @selector(recursivelyEnsureDisplaySynchronously:), YES);
+    });
 }
 
 - (void)releaseBody {
@@ -488,11 +462,15 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
     if (!scroll) return;
     id body = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey);
     objc_setAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (body && [body respondsToSelector:@selector(supernode)]
-        && ((id (*)(id, SEL))objc_msgSend)(body, @selector(supernode)) == scroll) {
+    if (!body || ((id (*)(id, SEL))objc_msgSend)(body, @selector(supernode)) != scroll) return;
+    // A layout without the body takes it out, so the column's layout matches
+    // what it holds: removing it by hand left the body in the last layout, and
+    // a later layout with it again then saw nothing to add.
+    ((void (*)(id, SEL))objc_msgSend)(scroll, @selector(setNeedsLayout));
+    [((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view)) layoutIfNeeded];
+    if (((id (*)(id, SEL))objc_msgSend)(body, @selector(supernode)) == scroll)
         ((void (*)(id, SEL))objc_msgSend)(body, @selector(removeFromSupernode));
-        ApolloLog(@"[DuoPostContent] handed the body back to the post");
-    }
+    ApolloLog(@"[DuoPostContent] handed the body back to the post");
 }
 
 #pragma mark Web
@@ -759,7 +737,9 @@ static const CGFloat kApolloDuoPostContentBackStrip = 28;
     if (gesture != self.edgePan) return YES;
     if (!self.edgeBack) return NO;
     if ([touch locationInView:self.view].x <= kApolloDuoPostContentBackStrip) return YES;
-    return (self.showsMedia || self.linkPreview) && ![touch.view isKindOfClass:UIControl.class];
+    // Anywhere on text too, but not on a live widget, which takes its own drags.
+    BOOL text = self.showsBody && ApolloDuoPostBodyIsText(objc_getAssociatedObject(self.bodyScrollNode, &kApolloDuoPostBodyNodeKey));
+    return (self.showsMedia || self.linkPreview || text) && ![touch.view isKindOfClass:UIControl.class];
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
@@ -814,15 +794,22 @@ void ApolloDuoPostContentOfferBody(id link, id body) {
     dispatch_async(dispatch_get_main_queue(), ^{
         id strongLink = weakLink, strongBody = weakBody;
         if (!strongLink || !strongBody) return;
+        NSString *key = ApolloDuoPostKey(strongLink);
+        if (!key) return;
+        if (!sApolloDuoPostOfferedBodies) sApolloDuoPostOfferedBodies = [NSMapTable strongToWeakObjectsMapTable];
+        [sApolloDuoPostOfferedBodies setObject:strongBody forKey:key];
         for (ApolloDuoPostContentViewController *column in sApolloDuoPostBodyColumns.allObjects) {
-            if (column.link == strongLink) [column adoptBody:strongBody];
+            if ([column.postKey isEqualToString:key]) [column adoptBody:strongBody];
         }
     });
 }
 
 void ApolloDuoPostContentReleaseBody(id link) {
     if (!link) return;
+    NSString *key = ApolloDuoPostKey(link);
+    if (!key) return;
+    [sApolloDuoPostOfferedBodies removeObjectForKey:key];
     for (ApolloDuoPostContentViewController *column in sApolloDuoPostBodyColumns.allObjects) {
-        if (column.link == link) [column releaseBody];
+        if ([column.postKey isEqualToString:key]) [column releaseBody];
     }
 }

@@ -1156,7 +1156,7 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     if (!self.postContent && rail && self.postContentSplitEnabled && ApolloDuoPostContentCandidate(top)
         && ApolloDuoPostContentInstall(self, top)) {
         self.postContentReserved = YES;
-        ApolloDuoPostContentCollapseHeader(top, YES, self.postContent.takesHeaderContent);
+        ApolloDuoPostContentCollapseHeader(top, YES, !self.postContent.showsMedia);
     }
     if (!self.postContent) return;
     ApolloDuoPostContentPlace(self, ApolloDuoPostContentWidth(self));
@@ -2364,6 +2364,8 @@ static void ApolloDuoPostContentPlace(ApolloDuoSplitHost *host, CGFloat width) {
     CGFloat height = CGRectGetHeight((view.superview ?: host.view).bounds);
     view.bounds = CGRectMake(0, 0, width, height);
     view.center = CGPointMake(width / 2, height / 2);
+    UINavigationBar *bar = host.postsNavigation.navigationBar;
+    if (bar.window) host.postContent.contentTop = MAX(0, CGRectGetMaxY([bar convertRect:bar.bounds toView:view]));
 }
 
 // What a page keeps clear on its leading edge: the feed rail beside feed
@@ -2584,7 +2586,7 @@ static void ApolloDuoPostContentArrive(ApolloDuoSplitHost *host, UIViewControlle
         return;
     }
     host.postContentReserved = YES;
-    ApolloDuoPostContentCollapseHeader(page, YES, host.postContent.takesHeaderContent);
+    ApolloDuoPostContentCollapseHeader(page, YES, !host.postContent.showsMedia);
     ApolloDuoFeedRailApplyInsets(host, page, nil);
     [host setFeedRailShown:NO];
     ApolloDuoPostContentPlace(host, ApolloDuoPostContentWidth(host));
@@ -3032,7 +3034,7 @@ static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
         arrives = ApolloDuoPostContentInstall(host, to);
         if (arrives) {
             host.postContentReserved = YES;
-            ApolloDuoPostContentCollapseHeader(to, YES, host.postContent.takesHeaderContent);
+            ApolloDuoPostContentCollapseHeader(to, YES, !host.postContent.showsMedia);
             // A post pushed over another arrives on top of its column.
             if (push && host.leavingPostContent.viewIfLoaded.superview == host.view)
                 [host.view insertSubview:host.postContent.view aboveSubview:host.leavingPostContent.view];
@@ -3232,7 +3234,7 @@ static void ApolloDuoPostContentShow(ApolloDuoSplitHost *host, UIViewController 
     UIView *hostView = host.view;
     UIView *feedView = host.postsNavigation.view;
     UITableView *table = ApolloDuoSplitFindTable(page.view);
-    BOOL linkCard = content.takesHeaderContent;
+    BOOL linkCard = !content.showsMedia;
     // Lays the comments out beside the column, keeping the reader's place.
     void (^split)(void) = ^{
         ApolloDuoFeedAnchor *anchor = ApolloDuoCaptureFeedAnchor(table);
