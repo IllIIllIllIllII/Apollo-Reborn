@@ -68,12 +68,28 @@ static ApolloGalleryFeed *ApolloDuoPostMediaFeed(id link) {
     return seeded && feed.items.count ? feed : nil;
 }
 
-// A text post with words to read (a poll with no text has none).
+// A text post with words to read. A poll's text ends with a "[View Poll](…)"
+// link Apollo leaves out when it draws the poll itself, and a post can carry
+// only a zero-width space (&#x200B;), which draws as nothing.
 static BOOL ApolloDuoPostHasText(id link) {
     if (!ApolloDuoPostIsSelf(link)) return NO;
     NSString *text = ApolloDuoPostObject(link, @selector(selfText));
-    return [text isKindOfClass:NSString.class]
-        && [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
+    if (![text isKindOfClass:NSString.class]) return NO;
+    static NSCharacterSet *blank;
+    static NSRegularExpression *pollLink;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableCharacterSet *set = [NSCharacterSet.whitespaceAndNewlineCharacterSet mutableCopy];
+        [set addCharactersInString:@"\u200B\u200C\u200D\u2060\uFEFF"];
+        blank = [set copy];
+        pollLink = [NSRegularExpression regularExpressionWithPattern:@"\\[View Poll\\]\\([^)]*\\)" options:0 error:NULL];
+    });
+    NSMutableString *visible = [text mutableCopy];
+    [visible replaceOccurrencesOfString:@"&#x200B;" withString:@"" options:NSCaseInsensitiveSearch
+                                  range:NSMakeRange(0, visible.length)];
+    if (ApolloPollsFeatureEnabled())
+        [pollLink replaceMatchesInString:visible options:0 range:NSMakeRange(0, visible.length) withTemplate:@""];
+    return [visible stringByTrimmingCharactersInSet:blank].length > 0;
 }
 
 static ApolloDuoPostContentKind ApolloDuoPostContentKindForLink(id link, ApolloGalleryFeed **feedOut) {
@@ -736,7 +752,9 @@ static const CGFloat kApolloDuoPostContentBackStrip = 28;
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
     if (gesture != self.edgePan) return YES;
-    if (!self.edgeBack) return NO;
+    // Apollo's Disable Navigation Gestures turns the Duo's Back
+    // swipe off entirely, edge strip included; the column's goes with it.
+    if (!self.edgeBack || [NSUserDefaults.standardUserDefaults boolForKey:@"DisableNavigationGestures"]) return NO;
     if ([touch locationInView:self.view].x <= kApolloDuoPostContentBackStrip) return YES;
     // Anywhere on text too, but not on a live widget, which takes its own drags.
     BOOL text = self.showsBody && ApolloDuoPostBodyIsText(objc_getAssociatedObject(self.bodyScrollNode, &kApolloDuoPostBodyNodeKey));
