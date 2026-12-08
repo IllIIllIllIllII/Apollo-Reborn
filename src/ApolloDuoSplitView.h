@@ -27,9 +27,6 @@ BOOL ApolloDuoPostSplitSilencesHeader(id node);
 /// A link post's CommentsHeaderCellNode leaves out its link card while the
 /// left column shows the page. Safe off the main thread.
 BOOL ApolloDuoPostSplitDropsLinkCard(id headerCellNode);
-/// A text post's or crosspost's CommentsHeaderCellNode also leaves out its
-/// title, which leads the left column's card. Safe off the main thread.
-BOOL ApolloDuoPostSplitDropsTitle(id headerCellNode);
 BOOL ApolloDuoSplitIsUnfoldedPortrait(void);
 /// The window size the Duo layout follows: while a field is edited, a
 /// height-only change keeps the size from before it.

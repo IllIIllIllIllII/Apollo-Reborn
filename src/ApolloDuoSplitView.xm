@@ -64,7 +64,7 @@ static void ApolloDuoPostContentUninstall(ApolloDuoSplitHost *host);
 static void ApolloDuoPostContentPark(ApolloDuoSplitHost *host);
 static void ApolloDuoPostContentDropLeaving(ApolloDuoSplitHost *host);
 static void ApolloDuoPostContentArrive(ApolloDuoSplitHost *host, UIViewController *page);
-static void ApolloDuoPostContentCollapseHeader(UIViewController *page, BOOL collapse, ApolloDuoPostContentViewController *content);
+static void ApolloDuoPostContentCollapseHeader(UIViewController *page, BOOL collapse, BOOL linkCard);
 static void ApolloDuoPostContentPlace(ApolloDuoSplitHost *host, CGFloat width);
 static CGFloat ApolloDuoPostContentWidth(ApolloDuoSplitHost *host);
 static void ApolloDuoPostContentToggle(ApolloDuoSplitHost *host);
@@ -1156,7 +1156,7 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     if (!self.postContent && rail && self.postContentSplitEnabled && ApolloDuoPostContentCandidate(top)
         && ApolloDuoPostContentInstall(self, top)) {
         self.postContentReserved = YES;
-        ApolloDuoPostContentCollapseHeader(top, YES, self.postContent);
+        ApolloDuoPostContentCollapseHeader(top, YES, !self.postContent.showsMedia);
     }
     if (!self.postContent) return;
     ApolloDuoPostContentPlace(self, ApolloDuoPostContentWidth(self));
@@ -2586,7 +2586,7 @@ static void ApolloDuoPostContentArrive(ApolloDuoSplitHost *host, UIViewControlle
         return;
     }
     host.postContentReserved = YES;
-    ApolloDuoPostContentCollapseHeader(page, YES, host.postContent);
+    ApolloDuoPostContentCollapseHeader(page, YES, !host.postContent.showsMedia);
     ApolloDuoFeedRailApplyInsets(host, page, nil);
     [host setFeedRailShown:NO];
     ApolloDuoPostContentPlace(host, ApolloDuoPostContentWidth(host));
@@ -2620,44 +2620,31 @@ void ApolloDuoPostSplitDisplayCell(UITableView *table, UITableViewCell *cell, NS
     objc_setAssociatedObject(cell, &kDuoPostSplitHiddenCell, hide ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-// A link post's header leaves out its link card, and a text post's its text
-// (and its title, which leads the column's card), while the left column shows
-// them (ApolloMediaHinge reads these while laying the header out, off the main
-// thread, through the cell's owning table node).
+// A link post's header leaves out its link card, and a text post's its text,
+// while the left column shows them (ApolloMediaHinge reads this while laying
+// the header out, off the main thread, through the cell's owning table node).
 static char kDuoPostSplitDropsLinkCard;
-static char kDuoPostSplitDropsTitle;
-static BOOL ApolloDuoPostSplitHeaderFlag(id headerCellNode, const void *key) {
+BOOL ApolloDuoPostSplitDropsLinkCard(id headerCellNode) {
     static SEL owningNode;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ owningNode = sel_registerName("owningNode"); });
     id tableNode = [headerCellNode respondsToSelector:owningNode] ? ((id (*)(id, SEL))objc_msgSend)(headerCellNode, owningNode) : nil;
-    return tableNode && [objc_getAssociatedObject(tableNode, key) boolValue];
+    return tableNode && [objc_getAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard) boolValue];
 }
 
-BOOL ApolloDuoPostSplitDropsLinkCard(id headerCellNode) {
-    return ApolloDuoPostSplitHeaderFlag(headerCellNode, &kDuoPostSplitDropsLinkCard);
-}
-
-BOOL ApolloDuoPostSplitDropsTitle(id headerCellNode) {
-    return ApolloDuoPostSplitHeaderFlag(headerCellNode, &kDuoPostSplitDropsTitle);
-}
-
-// A link or text post's header leaves its link card or text (and title) out
-// beside the column. Set this before the column's width changes: that
-// re-measures every row, the header included, and a separate relayout here
-// would measure it at the old width after that, and win.
-static void ApolloDuoPostContentDropLinkCard(UIViewController *page, BOOL drop, BOOL title) {
+// A link or text post's header leaves its link card or text out beside the
+// column. Set this before the column's width changes: that re-measures every
+// row, the header included, and a separate relayout here would measure it at
+// the old width after that, and win.
+static void ApolloDuoPostContentDropLinkCard(UIViewController *page, BOOL drop) {
     UITableView *table = ApolloDuoSplitFindTable(page.viewIfLoaded);
     id tableNode = [table respondsToSelector:@selector(tableNode)] ? ((id (*)(id, SEL))objc_msgSend)(table, @selector(tableNode)) : nil;
     // The column lets go of the text or widget first, so the header's next
     // layout takes it back.
     if (!drop) ApolloDuoPostContentReleaseBody(ApolloObjectIvar(page, "link"));
-    if (!tableNode) return;
-    BOOL titleChanged = [objc_getAssociatedObject(tableNode, &kDuoPostSplitDropsTitle) boolValue] != title;
-    if (titleChanged) objc_setAssociatedObject(tableNode, &kDuoPostSplitDropsTitle, title ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if ([objc_getAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard) boolValue] == drop && !titleChanged) return;
+    if (!tableNode || [objc_getAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard) boolValue] == drop) return;
     objc_setAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard, drop ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    ApolloLog(@"[DuoPostContent] link card or text %@ (title %d)", drop ? @"left out beside the column" : @"back in the post", title);
+    ApolloLog(@"[DuoPostContent] link card or text %@", drop ? @"left out beside the column" : @"back in the post");
 }
 
 // Folds the post's media row away while the left column shows it, and brings
@@ -2750,9 +2737,8 @@ static void ApolloDuoPostContentFoldMedia(UIViewController *page, BOOL fold, BOO
     ApolloLog(@"[DuoPostContent] media row %@", fold ? @"folded beside the content" : @"back in the post");
 }
 
-static void ApolloDuoPostContentCollapseHeader(UIViewController *page, BOOL collapse, ApolloDuoPostContentViewController *content) {
-    BOOL linkCard = collapse && content && !content.showsMedia;
-    ApolloDuoPostContentDropLinkCard(page, linkCard, linkCard && content.showsTitle);
+static void ApolloDuoPostContentCollapseHeader(UIViewController *page, BOOL collapse, BOOL linkCard) {
+    ApolloDuoPostContentDropLinkCard(page, collapse && linkCard);
     ApolloDuoPostContentFoldMedia(page, collapse, NO, nil);
 }
 
@@ -2860,7 +2846,7 @@ static void ApolloDuoPostContentDropLeaving(ApolloDuoSplitHost *host) {
     host.leavingPostContent = nil;
     host.leavingPostContentPage = nil;
     if (!leaving) return;
-    ApolloDuoPostContentCollapseHeader(page, NO, nil);
+    ApolloDuoPostContentCollapseHeader(page, NO, NO);
     ApolloDuoPostContentDetach(leaving);
 }
 
@@ -2873,7 +2859,7 @@ static void ApolloDuoPostContentRemove(ApolloDuoSplitHost *host, BOOL park) {
     host.postContent = nil;
     host.postContentPage = nil;
     host.postContentReserved = NO;
-    ApolloDuoPostContentCollapseHeader(page, NO, nil);
+    ApolloDuoPostContentCollapseHeader(page, NO, NO);
     if (park) ApolloDuoPostContentParkContent(host, content, page);
     else ApolloDuoPostContentDetach(content);
 }
@@ -3004,14 +2990,14 @@ static void ApolloDuoPostContentSettleLeaving(ApolloDuoSplitHost *host, BOOL can
         host.postContentPage = leavingPage;
         host.postContentReserved = YES;
         if (arrived) {
-            ApolloDuoPostContentCollapseHeader(arrivedPage, NO, nil);
+            ApolloDuoPostContentCollapseHeader(arrivedPage, NO, NO);
             if ([stack containsObject:arrivedPage]) ApolloDuoPostContentParkContent(host, arrived, arrivedPage);
             else ApolloDuoPostContentDetach(arrived);
         }
         ApolloLog(@"[DuoPostContent] Back cancelled; the column it left is back on top");
         return;
     }
-    ApolloDuoPostContentCollapseHeader(leavingPage, NO, nil);
+    ApolloDuoPostContentCollapseHeader(leavingPage, NO, NO);
     if (leavingPage && [stack containsObject:leavingPage]) ApolloDuoPostContentParkContent(host, leaving, leavingPage);
     else ApolloDuoPostContentDetach(leaving);
 }
@@ -3048,7 +3034,7 @@ static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
         arrives = ApolloDuoPostContentInstall(host, to);
         if (arrives) {
             host.postContentReserved = YES;
-            ApolloDuoPostContentCollapseHeader(to, YES, host.postContent);
+            ApolloDuoPostContentCollapseHeader(to, YES, !host.postContent.showsMedia);
             // A post pushed over another arrives on top of its column.
             if (push && host.leavingPostContent.viewIfLoaded.superview == host.view)
                 [host.view insertSubview:host.postContent.view aboveSubview:host.leavingPostContent.view];
@@ -3183,7 +3169,7 @@ static void ApolloDuoPostContentHide(ApolloDuoSplitHost *host, UIViewController 
     ApolloDuoFeedAnchor *anchor = ApolloDuoCaptureFeedAnchor(table);
     host.postContentReserved = NO;
     [UIView performWithoutAnimation:^{
-        ApolloDuoPostContentDropLinkCard(page, NO, NO);
+        ApolloDuoPostContentDropLinkCard(page, NO);
         ApolloDuoFeedRailApplyInsets(host, page, nil);
         [hostView layoutIfNeeded];
         ApolloDuoRailPrepareTableForTransition(table);
@@ -3256,12 +3242,13 @@ static void ApolloDuoPostContentShow(ApolloDuoSplitHost *host, UIViewController 
     UIView *hostView = host.view;
     UIView *feedView = host.postsNavigation.view;
     UITableView *table = ApolloDuoSplitFindTable(page.view);
+    BOOL linkCard = !content.showsMedia;
     // Lays the comments out beside the column, keeping the reader's place.
     void (^split)(void) = ^{
         ApolloDuoFeedAnchor *anchor = ApolloDuoCaptureFeedAnchor(table);
         host.postContentReserved = YES;
         [UIView performWithoutAnimation:^{
-            ApolloDuoPostContentCollapseHeader(page, YES, content);
+            ApolloDuoPostContentCollapseHeader(page, YES, linkCard);
             ApolloDuoFeedRailApplyInsets(host, page, nil);
             [hostView layoutIfNeeded];
             ApolloDuoRailPrepareTableForTransition(table);

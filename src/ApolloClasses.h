@@ -90,7 +90,6 @@ extern Class ApolloClassPollNode;
 extern Class ApolloClassPollOptionNode;
 extern Class ApolloClassPollResultNode;
 extern Class ApolloClassPostInfoNode;
-extern Class ApolloClassPostTitleNode;
 extern Class ApolloClassPostsSearchResultsViewController;
 extern Class ApolloClassPostsViewController;
 extern Class ApolloClassProfileFeatureCellNode;

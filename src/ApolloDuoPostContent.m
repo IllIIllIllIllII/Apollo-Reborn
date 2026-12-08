@@ -201,6 +201,11 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 // Live Interactive Posts turns on.
 @property(nonatomic, weak) id bodyHeader;
 @property(nonatomic, strong) id settingsObserver;
+// The column's copy of the post's title (an ASTextNode), and what the last
+// one was drawn from, so a header laying out again redraws it only on a change.
+@property(nonatomic, strong) id titleCopyNode;
+@property(nonatomic, copy) NSArray *titleCopySource;
+@property(nonatomic) NSInteger titleCopyRetries;
 // Tap to Load: the post's headline and preview until a tap loads the page.
 @property(nonatomic, strong) UIView *linkPreview;
 @property(nonatomic, strong) ApolloGalleryImageRequest *linkPreviewRequest;
@@ -240,6 +245,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     return content;
 }
 
+// A copy of the post's title leads a text post's, poll's or crosspost's card.
 - (BOOL)showsTitle {
     return self.showsBody && !self.interactive;
 }
@@ -290,6 +296,14 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 - (void)viewSafeAreaInsetsDidChange {
     [super viewSafeAreaInsetsDidChange];
     [self applyContentTop];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    // The header redraws its title in place for light or dark, without
+    // offering its body again.
+    if ([self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection])
+        [self updateTitleCopyFromHeader:self.bodyHeader];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -419,14 +433,15 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 #pragma mark Body
 
 // The post's body moves here from the comments header, as Apollo built it:
-// its title, then its text (Apollo's own markdown node, so the fonts, text
-// size, spoilers, tables, inline pictures and link taps are the post's) and
-// its poll, or the card of the post a crosspost or a link to Reddit shares, on
-// a card; or an interactive post's live widget, edge to edge. The header
-// leaves them out of its layout meanwhile (ApolloMediaHinge) and offers them
-// here each time it lays out; Texture moves them back into the header once the
-// header includes them again. A body that fits the column sits in its middle;
-// a longer one starts level with the comments header beside it.
+// its text (Apollo's own markdown node, so the fonts, text size, spoilers,
+// tables, inline pictures and link taps are the post's), its poll, or the card
+// of the post a crosspost or a link to Reddit shares, on a card under a copy
+// of the post's title; or an interactive post's live widget, edge to edge.
+// The header leaves them out of its layout meanwhile (ApolloMediaHinge) and
+// offers them here each time it lays out; Texture moves them back into the
+// header once the header includes them again. A body that fits the column
+// sits in its middle; a longer one starts level with the comments header
+// beside it.
 
 typedef struct { CGSize min; CGSize max; } ApolloDuoPostSizeRange;
 
@@ -455,13 +470,15 @@ static char kApolloDuoPostBodyPiecesKey;
 static char kApolloDuoPostBodyCardKey;
 static char kApolloDuoPostBodyTopKey;
 static char kApolloDuoPostBodyBottomKey;
+// The column's copy of the post's title, above the pieces. Set on the main
+// thread and read by the layout, so atomic.
+static char kApolloDuoPostBodyTitleKey;
 
 // Apollo's own pieces go on the card; the live widget is the one that isn't.
 static BOOL ApolloDuoPostPiecesAreWidget(NSArray *pieces) {
     if (pieces.count != 1) return NO;
     id piece = pieces.firstObject;
     return !(ApolloClassMarkdownNode && [piece isKindOfClass:ApolloClassMarkdownNode])
-        && !(ApolloClassPostTitleNode && [piece isKindOfClass:ApolloClassPostTitleNode])
         && !(ApolloClassPollNode && [piece isKindOfClass:ApolloClassPollNode])
         && !(ApolloClassCrosspostNode && [piece isKindOfClass:ApolloClassCrosspostNode])
         && !(ApolloClassLinkButtonNode && [piece isKindOfClass:ApolloClassLinkButtonNode]);
@@ -526,10 +543,12 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
         CGFloat bottom = [objc_getAssociatedObject(node, &kApolloDuoPostBodyBottomKey) doubleValue];
         id backing = objc_getAssociatedObject(node, &kApolloDuoPostBodyCardKey);
         BOOL widget = ApolloDuoPostPiecesAreWidget(pieces);
+        id title = widget ? nil : objc_getAssociatedObject(node, &kApolloDuoPostBodyTitleKey);
+        NSArray *children = title ? [@[title] arrayByAddingObjectsFromArray:pieces] : pieces;
         // Built twice, once to measure: a spec is used in one layout only.
         id (^content)(void) = ^id {
             if (widget) return pieces.firstObject;
-            id inner = ApolloDuoPostInsetSpec(UIEdgeInsetsMake(20, 20, 20, 20), ApolloDuoPostColumnSpec(pieces, 16, NO));
+            id inner = ApolloDuoPostInsetSpec(UIEdgeInsetsMake(20, 20, 20, 20), ApolloDuoPostColumnSpec(children, 16, NO));
             if (backing) {
                 inner = ((id (*)(id, SEL, id, id))objc_msgSend)(ApolloClassASBackgroundLayoutSpec,
                     @selector(backgroundLayoutSpecWithChild:background:), inner, backing);
@@ -579,6 +598,8 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
     [self releaseBody];
     [((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view)) removeFromSuperview];
     self.bodyScrollNode = nil;
+    self.titleCopyNode = nil;
+    self.titleCopySource = nil;
     [sApolloDuoPostBodyColumns removeObject:self];
 }
 
@@ -612,6 +633,7 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
     id scroll = self.bodyScrollNode;
     if (!scroll || !pieces.count) return;
     if (header) self.bodyHeader = header;
+    [self updateTitleCopyFromHeader:header];
     NSArray *current = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyPiecesKey);
     BOOL changed = ![current isEqualToArray:pieces];
     if (changed) {
@@ -643,6 +665,114 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
             ((void (*)(id, SEL, NSUInteger))objc_msgSend)(piece, @selector(recursivelySetInterfaceState:), state);
             ((void (*)(id, SEL, BOOL))objc_msgSend)(piece, @selector(recursivelyEnsureDisplaySynchronously:), YES);
         }
+    });
+}
+
+// The header's title, with its flair and NSFW or spoiler tags after it as
+// Apollo draws them: on the title's last line when they fit there, else on a
+// line of their own, as text wraps around an inline picture. The tags are
+// pictures of the header's own, which hold Reddit's flair emoji.
+static UIImage *ApolloDuoPostTitleTagImage(id tag, CGSize size) {
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(tag, @selector(recursivelyEnsureDisplaySynchronously:), YES);
+    CALayer *layer = ((CALayer *(*)(id, SEL))objc_msgSend)(tag, @selector(layer));
+    if (!layer) return nil;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.opaque = NO;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [layer renderInContext:context.CGContext];
+    }];
+}
+
+// The header's title text and the sizes of its laid-out tags, or nil before
+// it has its text. `complete` is NO while a tag waits for its layout.
+static NSArray *ApolloDuoPostTitleParts(id title, NSArray **tagsOut, BOOL *complete) {
+    id textNode = ApolloObjectIvar(title, "titleNode");
+    NSAttributedString *text = [textNode respondsToSelector:@selector(attributedText)]
+        ? ((id (*)(id, SEL))objc_msgSend)(textNode, @selector(attributedText)) : nil;
+    if (![text isKindOfClass:NSAttributedString.class] || !text.length) return nil;
+    NSMutableArray *tags = [NSMutableArray array];
+    NSMutableArray *source = [NSMutableArray arrayWithObject:text];
+    *complete = YES;
+    for (NSString *name in @[@"nsfwNode", @"spoilerNode", @"flairNode"]) {
+        id tag = ApolloObjectIvar(title, name.UTF8String);
+        if (!tag || ((id (*)(id, SEL))objc_msgSend)(tag, @selector(supernode)) != title) continue;
+        CGRect frame = ((CGRect (*)(id, SEL))objc_msgSend)(tag, @selector(frame));
+        if (CGRectIsEmpty(frame)) {
+            *complete = NO;
+            continue;
+        }
+        [tags addObject:tag];
+        [source addObject:[NSValue valueWithCGSize:frame.size]];
+    }
+    // In the order Apollo placed them.
+    [tags sortUsingComparator:^NSComparisonResult(id a, id b) {
+        CGRect fa = ((CGRect (*)(id, SEL))objc_msgSend)(a, @selector(frame));
+        CGRect fb = ((CGRect (*)(id, SEL))objc_msgSend)(b, @selector(frame));
+        if (fabs(fa.origin.y - fb.origin.y) > 1) return fa.origin.y < fb.origin.y ? NSOrderedAscending : NSOrderedDescending;
+        return fa.origin.x < fb.origin.x ? NSOrderedAscending : fa.origin.x > fb.origin.x ? NSOrderedDescending : NSOrderedSame;
+    }];
+    *tagsOut = tags;
+    return source;
+}
+
+- (void)updateTitleCopyFromHeader:(id)header {
+    id scroll = self.bodyScrollNode;
+    id title = header ? ApolloObjectIvar(header, "titleNode") : nil;
+    if (!self.showsTitle || !scroll || !title || !ApolloClassASTextNode) return;
+    NSArray *tags = nil;
+    BOOL complete = NO;
+    NSArray *parts = ApolloDuoPostTitleParts(title, &tags, &complete);
+    if (!parts) return;
+    // Apollo's colors follow its theme and light or dark.
+    UITraitCollection *traits = self.traitCollection;
+    NSArray *source = [parts arrayByAddingObjectsFromArray:@[@(traits.userInterfaceStyle), @(traits.accessibilityContrast)]];
+    if (![source isEqualToArray:self.titleCopySource]) {
+        self.titleCopySource = source;
+        NSAttributedString *text = parts.firstObject;
+        NSMutableAttributedString *copy = [text mutableCopy];
+        // Drawn in the column's light or dark, the one this copy is for.
+        [copy enumerateAttribute:NSForegroundColorAttributeName inRange:NSMakeRange(0, copy.length) options:0
+                      usingBlock:^(id color, NSRange range, __unused BOOL *stop) {
+            if ([color isKindOfClass:UIColor.class])
+                [copy addAttribute:NSForegroundColorAttributeName value:[color resolvedColorWithTraitCollection:traits] range:range];
+        }];
+        NSDictionary *attributes = [text attributesAtIndex:text.length - 1 effectiveRange:NULL];
+        UIFont *font = attributes[NSFontAttributeName] ?: [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        for (id tag in tags) {
+            CGSize size = ((CGRect (*)(id, SEL))objc_msgSend)(tag, @selector(frame)).size;
+            UIImage *image = ApolloDuoPostTitleTagImage(tag, size);
+            if (!image) continue;
+            NSTextAttachment *attachment = [NSTextAttachment new];
+            attachment.image = image;
+            attachment.bounds = CGRectMake(0, round((font.capHeight - size.height) / 2.0), size.width, size.height);
+            NSMutableAttributedString *picture = [[NSAttributedString attributedStringWithAttachment:attachment] mutableCopy];
+            [picture addAttributes:attributes range:NSMakeRange(0, picture.length)];
+            [copy appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:attributes]];
+            [copy appendAttributedString:picture];
+        }
+        id node = self.titleCopyNode;
+        if (!node) {
+            node = [ApolloClassASTextNode new];
+            self.titleCopyNode = node;
+        }
+        ((void (*)(id, SEL, id))objc_msgSend)(node, @selector(setAttributedText:), copy);
+        ((void (*)(id, SEL, id))objc_msgSend)(node, @selector(setAccessibilityLabel:), text.string);
+        objc_setAssociatedObject(scroll, &kApolloDuoPostBodyTitleKey, node, OBJC_ASSOCIATION_RETAIN);
+        ((void (*)(id, SEL))objc_msgSend)(scroll, @selector(setNeedsLayout));
+        ApolloLog(@"[DuoPostContent] title copied onto the card (%lu tags%@)", (unsigned long)tags.count,
+                  complete ? @"" : @", one still laying out");
+    }
+    // A tag laid out after the header offered its body: look again shortly.
+    if (complete) {
+        self.titleCopyRetries = 0;
+        return;
+    }
+    if (self.titleCopyRetries >= 10) return;
+    self.titleCopyRetries++;
+    __weak ApolloDuoPostContentViewController *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ApolloDuoPostContentViewController *column = weakSelf;
+        [column updateTitleCopyFromHeader:column.bodyHeader];
     });
 }
 
