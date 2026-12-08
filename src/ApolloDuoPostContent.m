@@ -8,8 +8,8 @@
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
-#import "ApolloDuoSplitView.h"
 #import "ApolloCommon.h"
+#import "ApolloClasses.h"
 #import <SafariServices/SafariServices.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -48,45 +48,12 @@ static NSURL *ApolloDuoPostWebURL(id link) {
     return url;
 }
 
-// A text post's pictures, which Reddit lists in its media_metadata, as a
-// gallery in the order its text shows them. Emotes and GIPHY embeds (ids with
-// a "|") stay in the text. nil for anything else.
-static NSDictionary *ApolloDuoPostTextPicturesAsGallery(NSDictionary *post, id link) {
-    if (!ApolloDuoPostIsSelf(link) || [post[@"is_gallery"] boolValue]) return nil;
-    NSDictionary *metadata = post[@"media_metadata"];
-    if (![metadata isKindOfClass:NSDictionary.class] || !metadata.count) return nil;
-    NSMutableArray<NSString *> *pictures = [NSMutableArray array];
-    for (id mediaID in metadata) {
-        if (![mediaID isKindOfClass:NSString.class] || ![mediaID length] || [mediaID containsString:@"|"]) continue;
-        NSDictionary *media = metadata[mediaID];
-        NSString *kind = [media isKindOfClass:NSDictionary.class] ? media[@"e"] : nil;
-        if ([kind isEqual:@"Image"] || [kind isEqual:@"AnimatedImage"]) [pictures addObject:mediaID];
-    }
-    if (!pictures.count) return nil;
-    // The text names each picture by its id (in a preview.redd.it address or a
-    // bare image reference); one it doesn't name goes last.
-    NSString *text = ApolloDuoPostObject(link, @selector(selfText));
-    if (![text isKindOfClass:NSString.class]) text = @"";
-    [pictures sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        NSUInteger first = [text rangeOfString:a].location, second = [text rangeOfString:b].location;
-        if (first != second) return first < second ? NSOrderedAscending : NSOrderedDescending;
-        return [a compare:b];
-    }];
-    NSMutableArray<NSDictionary *> *order = [NSMutableArray arrayWithCapacity:pictures.count];
-    for (NSString *mediaID in pictures) [order addObject:@{@"media_id": mediaID}];
-    NSMutableDictionary *gallery = [post mutableCopy];
-    gallery[@"is_gallery"] = @YES;
-    gallery[@"gallery_data"] = @{@"items": order};
-    return gallery;
-}
-
 // The post's media as Gallery View items, from the JSON Apollo parsed it from:
-// one item for an image, video or GIF, one per picture for a gallery or a
-// text post's pictures.
+// one item for an image, video or GIF, one per picture for a gallery. A text
+// post's pictures stay in its text.
 static ApolloGalleryFeed *ApolloDuoPostMediaFeed(id link) {
     NSDictionary *post = link ? ApolloGallerySourcePostForLink(link) : nil;
     if (!post) return nil;
-    post = ApolloDuoPostTextPicturesAsGallery(post, link) ?: post;
     NSString *subreddit = ApolloDuoPostObject(link, @selector(subreddit));
     ApolloGalleryFeed *feed = [[ApolloGalleryFeed alloc]
         initWithSubreddit:[subreddit isKindOfClass:NSString.class] ? subreddit : @""];
@@ -95,12 +62,15 @@ static ApolloGalleryFeed *ApolloDuoPostMediaFeed(id link) {
     return seeded && feed.items.count ? feed : nil;
 }
 
-// A text post with words to read (a poll with no text has none).
-static BOOL ApolloDuoPostHasText(id link) {
-    if (!ApolloDuoPostIsSelf(link)) return NO;
+// A post with words to read under it (a poll with no text has none).
+static BOOL ApolloDuoPostHasBodyText(id link) {
     NSString *text = ApolloDuoPostObject(link, @selector(selfText));
     return [text isKindOfClass:NSString.class]
         && [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
+}
+
+static BOOL ApolloDuoPostHasText(id link) {
+    return ApolloDuoPostIsSelf(link) && ApolloDuoPostHasBodyText(link);
 }
 
 static ApolloDuoPostContentKind ApolloDuoPostContentKindForLink(id link, ApolloGalleryFeed **feedOut) {
@@ -148,7 +118,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     return stored ? [stored boolValue] : YES;
 }
 
-@interface ApolloDuoPostContentViewController () <SFSafariViewControllerDelegate, UIGestureRecognizerDelegate, UITextViewDelegate>
+@interface ApolloDuoPostContentViewController () <SFSafariViewControllerDelegate, UIGestureRecognizerDelegate>
 @property(nonatomic, strong) UIPanGestureRecognizer *edgePan;
 @property(nonatomic, weak, readwrite) id link;
 @property(nonatomic, readwrite) BOOL showsMedia;
@@ -158,9 +128,14 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 @property(nonatomic, strong) ApolloGalleryImageRequest *coverRequest;
 @property(nonatomic, strong) NSURL *pageURL;
 @property(nonatomic, strong) SFSafariViewController *safari;
-// A text post's title and text.
-@property(nonatomic) BOOL showsText;
-@property(nonatomic, strong) UITextView *textView;
+// A text or interactive post's body, or the text under a media post's
+// pictures, borrowed from the comments header.
+@property(nonatomic, readwrite) BOOL showsBody;
+@property(nonatomic, strong) id bodyScrollNode;
+// Where the pager or its cover goes: the column itself, or above the text,
+// with its height as a share of the column's width.
+@property(nonatomic, strong) UIView *mediaHost;
+@property(nonatomic) CGFloat mediaRatio;
 // Tap to Load: the post's headline and preview until a tap loads the page.
 @property(nonatomic, strong) UIView *linkPreview;
 @property(nonatomic, strong) ApolloGalleryImageRequest *linkPreviewRequest;
@@ -172,9 +147,16 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 @property(nonatomic, weak) AVPlayer *feedPlayer;
 @property(nonatomic, weak) AVPlayerItem *feedPlayerItem;
 @property(nonatomic) CMTime feedPlaybackTime;
+- (void)adoptBody:(id)body;
+- (void)layoutMediaHost;
+- (void)releaseBody;
 @end
 
 @implementation ApolloDuoPostContentViewController
+
+- (BOOL)takesHeaderContent {
+    return !self.showsMedia || self.showsBody;
+}
 
 + (BOOL)hasContentForLink:(id)link {
     return ApolloDuoPostContentKindForLink(link, NULL) != ApolloDuoPostContentKindNone;
@@ -190,29 +172,38 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     content.feed = kind == ApolloDuoPostContentKindMedia ? feed : nil;
     content.showsMedia = content.feed != nil;
     content.pageURL = content.feed ? nil : ApolloDuoPostWebURL(link);
-    content.showsText = !content.feed && !content.pageURL && kind == ApolloDuoPostContentKindText;
-    if (!content.feed && !content.pageURL && !content.showsText) return nil;
+    content.showsBody = content.feed ? ApolloDuoPostHasBodyText(link)
+        : !content.pageURL && kind == ApolloDuoPostContentKindText;
+    if (!content.feed && !content.pageURL && !content.showsBody) return nil;
     return content;
 }
 
 - (void)dealloc {
     [_coverRequest cancel];
     [_linkPreviewRequest cancel];
+    [self releaseBody];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.clipsToBounds = YES;
     if (self.showsMedia) {
-        self.view.backgroundColor = UIColor.blackColor;
+        // With text under it, the media sits at the top of the text's scroll.
+        if (self.showsBody) {
+            self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
+            [self installBody];
+        } else {
+            self.view.backgroundColor = UIColor.blackColor;
+        }
+        if (!self.mediaHost) self.mediaHost = self.view;
         ApolloGalleryItem *first = self.feed.items.firstObject;
         // Apollo blurs NSFW (per the account and Tag Filters) and spoiler media
         // until it is tapped; the column does the same before playing anything.
         if (first.shouldBlurThumbnail) [self installCover:first];
         else [self embedViewer];
-    } else if (self.showsText) {
+    } else if (self.showsBody) {
         self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
-        [self installText];
+        [self installBody];
     } else {
         self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
         if (sDuoPostLinksLoadAutomatically) [self installSafari];
@@ -235,6 +226,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     CGRect bounds = self.view.bounds;
     CGFloat hairline = 1 / (self.view.window.screen.scale ?: UIScreen.mainScreen.scale);
     self.edge.frame = CGRectMake(CGRectGetMaxX(bounds) - hairline, 0, hairline, bounds.size.height);
+    [self layoutMediaHost];
     [self.view bringSubviewToFront:self.edge];
 }
 
@@ -278,16 +270,18 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
         ApolloFeedMediaMenuSessionDidEnd(session);
     };
     [self addChildViewController:viewer];
-    viewer.view.frame = self.view.bounds;
+    UIView *mediaHost = self.mediaHost ?: self.view;
+    viewer.view.frame = mediaHost.bounds;
     viewer.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view insertSubview:viewer.view atIndex:0];
+    [mediaHost insertSubview:viewer.view atIndex:0];
     [viewer didMoveToParentViewController:self];
     self.viewer = viewer;
     ApolloLog(@"[DuoPostContent] showing %lu media item(s)", (unsigned long)self.feed.items.count);
 }
 
 - (void)installCover:(ApolloGalleryItem *)item {
-    UIView *cover = [[UIView alloc] initWithFrame:self.view.bounds];
+    UIView *mediaHost = self.mediaHost ?: self.view;
+    UIView *cover = [[UIView alloc] initWithFrame:mediaHost.bounds];
     cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     cover.backgroundColor = UIColor.blackColor;
     UIImageView *thumbnail = [[UIImageView alloc] initWithFrame:cover.bounds];
@@ -324,7 +318,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     cover.accessibilityTraits = UIAccessibilityTraitButton;
     cover.accessibilityHint = @"Shows the media";
     [cover addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(reveal)]];
-    [self.view addSubview:cover];
+    [mediaHost addSubview:cover];
     self.cover = cover;
     if (item.thumbnailURL) {
         self.coverRequest = [ApolloGalleryImageLoader.sharedLoader loadThumbnailAtURL:item.thumbnailURL completion:^(UIImage *image) {
@@ -337,7 +331,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     UIView *cover = self.cover;
     self.cover = nil;
     [self embedViewer];
-    [self.view bringSubviewToFront:cover];
+    [cover.superview bringSubviewToFront:cover];
     [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.2 animations:^{
         cover.alpha = 0;
     } completion:^(__unused BOOL finished) {
@@ -345,122 +339,160 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     }];
 }
 
-#pragma mark Text
+#pragma mark Body
 
-// Reddit's HTML for the text, entity-escaped as the API sends it, read into
-// attributed text with the reading font and the theme's colors. Its sizes are
-// relative to the HTML reader's 12pt body, so headings stay larger. nil when
-// there is no HTML (the plain text shows instead).
-static NSAttributedString *ApolloDuoPostTextBody(id link, UIFont *bodyFont, UIColor *textColor) {
-    NSString *html = ApolloDuoPostObject(link, @selector(selfTextHTML));
-    if (![html isKindOfClass:NSString.class] || !html.length) return nil;
-    if ([html hasPrefix:@"&lt;"]) {
-        NSArray<NSArray<NSString *> *> *entities = @[@[@"&lt;", @"<"], @[@"&gt;", @">"], @[@"&quot;", @"\""],
-                                                     @[@"&#39;", @"'"], @[@"&amp;", @"&"]];
-        for (NSArray<NSString *> *pair in entities) html = [html stringByReplacingOccurrencesOfString:pair[0] withString:pair[1]];
-    }
-    NSData *data = [html dataUsingEncoding:NSUTF8StringEncoding];
-    NSDictionary *options = @{NSDocumentTypeDocumentAttribute: NSHTMLTextDocumentType,
-                              NSCharacterEncodingDocumentAttribute: @(NSUTF8StringEncoding)};
-    NSMutableAttributedString *body = [[NSMutableAttributedString alloc] initWithData:data options:options
-                                                                   documentAttributes:nil error:nil];
-    if (!body.length) return nil;
-    // The reader ends with paragraph breaks that leave a gap under the text.
-    while (body.length && [NSCharacterSet.newlineCharacterSet characterIsMember:[body.string characterAtIndex:body.length - 1]])
-        [body deleteCharactersInRange:NSMakeRange(body.length - 1, 1)];
-    NSRange all = NSMakeRange(0, body.length);
-    [body enumerateAttribute:NSFontAttributeName inRange:all options:0 usingBlock:^(UIFont *font, NSRange range, __unused BOOL *stop) {
-        CGFloat size = round(bodyFont.pointSize * (font ? font.pointSize : 12) / 12);
-        UIFontDescriptorSymbolicTraits traits = font.fontDescriptor.symbolicTraits
-            & (UIFontDescriptorTraitBold | UIFontDescriptorTraitItalic | UIFontDescriptorTraitMonoSpace);
-        UIFont *styled = (traits & UIFontDescriptorTraitMonoSpace)
-            ? [UIFont monospacedSystemFontOfSize:size * 0.9 weight:UIFontWeightRegular]
-            : [bodyFont fontWithSize:size];
-        UIFontDescriptor *descriptor = [styled.fontDescriptor fontDescriptorWithSymbolicTraits:
-            styled.fontDescriptor.symbolicTraits | (traits & (UIFontDescriptorTraitBold | UIFontDescriptorTraitItalic))];
-        [body addAttribute:NSFontAttributeName value:descriptor ? [UIFont fontWithDescriptor:descriptor size:size] : styled range:range];
-    }];
-    [body removeAttribute:NSForegroundColorAttributeName range:all];
-    [body removeAttribute:NSBackgroundColorAttributeName range:all];
-    [body addAttribute:NSForegroundColorAttributeName value:textColor range:all];
-    return body;
+// The post's body moves here from the comments header, as Apollo built it:
+// its text (Apollo's own markdown node, so the fonts, text size, spoilers,
+// tables, inline pictures and link taps are the post's), under a media post's
+// pager when it has one, or an interactive post's live widget. The header leaves it out of its layout meanwhile
+// (ApolloMediaHinge) and offers it here each time it lays out; Texture moves
+// it back into the header once the header includes it again.
+
+typedef struct { CGSize min; CGSize max; } ApolloDuoPostSizeRange;
+
+// An ASScrollNode with a `link` ivar: the inline-picture code finds a body's
+// post by walking up its supernodes for one, as it does in the header.
+static Class ApolloDuoPostBodyScrollNodeClass(void) {
+    static Class cls;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class base = objc_getClass("ASScrollNode");
+        if (!base) return;
+        Class made = objc_allocateClassPair(base, "ApolloDuoPostBodyScrollNode", 0);
+        if (!made) { cls = objc_getClass("ApolloDuoPostBodyScrollNode"); return; }
+        class_addIvar(made, "link", sizeof(id), (uint8_t)log2(sizeof(id)), "@");
+        objc_registerClassPair(made);
+        cls = made;
+    });
+    return cls;
 }
 
-// The post's title and text, scrolling on its own beside the comments. The
-// comments header leaves the text out meanwhile (ApolloMediaHinge).
-- (void)installText {
+static char kApolloDuoPostBodyLinkKey;
+static char kApolloDuoPostBodyNodeKey;
+// The node holding a media post's pager above its text, and its height as a
+// share of the column's width.
+static char kApolloDuoPostMediaNodeKey;
+static char kApolloDuoPostMediaRatioKey;
+
+typedef struct { NSInteger unit; CGFloat value; } ApolloDuoPostDimension;
+
+static void ApolloDuoPostSetNodeHeight(id node, CGFloat height) {
+    id style = ((id (*)(id, SEL))objc_msgSend)(node, @selector(style));
+    ApolloDuoPostDimension points = { 1, height };
+    if ([style respondsToSelector:@selector(setHeight:)])
+        ((void (*)(id, SEL, ApolloDuoPostDimension))objc_msgSend)(style, @selector(setHeight:), points);
+}
+static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColumns;
+
+- (void)installBody {
+    Class scrollClass = ApolloDuoPostBodyScrollNodeClass();
+    Class insetClass = ApolloClassASInsetLayoutSpec;
+    if (!scrollClass || !insetClass) {
+        ApolloLog(@"[DuoPostContent] no scroll node class; the body stays in the post");
+        return;
+    }
+    id scroll = [scrollClass new];
     id link = self.link;
-    UIColor *textColor = ApolloThemeRuntimeColor(ApolloThemeTokenLabel) ?: UIColor.labelColor;
-    UIFont *bodyFont = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    UIFont *titleFont = [UIFont preferredFontForTextStyle:UIFontTextStyleTitle3];
-    UIFontDescriptor *bold = [titleFont.fontDescriptor fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
-    if (bold) titleFont = [UIFont fontWithDescriptor:bold size:titleFont.pointSize];
-
-    NSMutableAttributedString *text = [NSMutableAttributedString new];
-    NSString *title = ApolloDuoPostObject(link, @selector(title));
-    if ([title isKindOfClass:NSString.class] && title.length) {
-        NSMutableParagraphStyle *titleStyle = [NSMutableParagraphStyle new];
-        titleStyle.paragraphSpacing = 12;
-        [text appendAttributedString:[[NSAttributedString alloc] initWithString:[title stringByAppendingString:@"\n"] attributes:@{
-            NSFontAttributeName: titleFont, NSForegroundColorAttributeName: textColor, NSParagraphStyleAttributeName: titleStyle}]];
+    // The runtime ivar doesn't retain; the associated object keeps the post.
+    objc_setAssociatedObject(scroll, &kApolloDuoPostBodyLinkKey, link, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    Ivar linkIvar = class_getInstanceVariable(scrollClass, "link");
+    if (linkIvar) object_setIvar(scroll, linkIvar, link);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(scroll, @selector(setAutomaticallyManagesSubnodes:), YES);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(scroll, @selector(setAutomaticallyManagesContentSize:), YES);
+    ((void (*)(id, SEL, NSUInteger))objc_msgSend)(scroll, @selector(setScrollableDirections:),
+                                                  UISwipeGestureRecognizerDirectionUp | UISwipeGestureRecognizerDirectionDown);
+    // Texture may lay this out off the main thread: it reads the body from
+    // the node itself, never from the controller.
+    if (self.showsMedia && ApolloClassASDisplayNode) {
+        // The first picture's shape, no taller than the column is wide by a
+        // fifth (a tall picture fits inside, letterboxed, as on the feed).
+        CGSize pixels = self.feed.items.firstObject.pixelSize;
+        CGFloat ratio = pixels.width > 0 && pixels.height > 0 ? pixels.height / pixels.width : 0.75;
+        id media = [ApolloClassASDisplayNode new];
+        // Only keeps the space; a layer, so it never takes the pager's touches.
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(media, @selector(setLayerBacked:), YES);
+        objc_setAssociatedObject(scroll, &kApolloDuoPostMediaNodeKey, media, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(scroll, &kApolloDuoPostMediaRatioKey, @(MIN(MAX(ratio, 0.4), 1.2)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        self.mediaRatio = MIN(MAX(ratio, 0.4), 1.2);
     }
-    NSAttributedString *body = ApolloDuoPostTextBody(link, bodyFont, textColor);
-    if (!body) {
-        NSString *plain = ApolloDuoPostObject(link, @selector(selfText));
-        body = [[NSAttributedString alloc] initWithString:[plain isKindOfClass:NSString.class] ? plain : @"" attributes:@{
-            NSFontAttributeName: bodyFont, NSForegroundColorAttributeName: textColor}];
+    id (^spec)(id, ApolloDuoPostSizeRange) = ^id(id node, ApolloDuoPostSizeRange range) {
+        id body = objc_getAssociatedObject(node, &kApolloDuoPostBodyNodeKey);
+        id media = objc_getAssociatedObject(node, &kApolloDuoPostMediaNodeKey);
+        Class stackClass = ApolloClassASStackLayoutSpec;
+        NSMutableArray *children = [NSMutableArray arrayWithCapacity:2];
+        if (media) {
+            CGFloat width = isfinite(range.max.width) ? range.max.width : 0;
+            ApolloDuoPostSetNodeHeight(media, round(width * [objc_getAssociatedObject(node, &kApolloDuoPostMediaRatioKey) doubleValue]));
+            [children addObject:media];
+        }
+        if (body) {
+            // A widget runs edge to edge, as in the post; text gets the margins.
+            BOOL text = ApolloClassMarkdownNode && [body isKindOfClass:ApolloClassMarkdownNode];
+            UIEdgeInsets insets = text ? UIEdgeInsetsMake(16, 16, 24, 16) : UIEdgeInsetsMake(12, 0, 24, 0);
+            [children addObject:((id (*)(id, SEL, UIEdgeInsets, id))objc_msgSend)(insetClass,
+                @selector(insetLayoutSpecWithInsets:child:), insets, body)];
+        }
+        if (!stackClass) return children.firstObject;
+        // Vertical, from the top, stretched to the column's width.
+        return ((id (*)(id, SEL, unsigned char, CGFloat, unsigned char, unsigned char, NSArray *))objc_msgSend)(stackClass,
+            @selector(stackLayoutSpecWithDirection:spacing:justifyContent:alignItems:children:), 0, 0, 0, 3, children);
+    };
+    ((void (*)(id, SEL, id))objc_msgSend)(scroll, @selector(setLayoutSpecBlock:), spec);
+    UIView *view = ((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view));
+    view.frame = self.view.bounds;
+    view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    view.backgroundColor = UIColor.clearColor;
+    if ([view isKindOfClass:UIScrollView.class]) ((UIScrollView *)view).alwaysBounceVertical = YES;
+    [self.view insertSubview:view atIndex:0];
+    self.bodyScrollNode = scroll;
+    if (self.mediaRatio > 0) {
+        // The pager sits over the space the media node keeps at the top of
+        // the scroll, in a view sized here: Texture's views don't resize
+        // plain subviews, and the pager lays out for the size it is given.
+        UIView *mediaView = [UIView new];
+        mediaView.backgroundColor = UIColor.blackColor;
+        mediaView.clipsToBounds = YES;
+        [view addSubview:mediaView];
+        self.mediaHost = mediaView;
+        [self layoutMediaHost];
     }
-    [text appendAttributedString:body];
-
-    UITextView *textView = [[UITextView alloc] initWithFrame:self.view.bounds];
-    textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    textView.editable = NO;
-    textView.selectable = YES;
-    textView.backgroundColor = UIColor.clearColor;
-    textView.alwaysBounceVertical = YES;
-    textView.adjustsFontForContentSizeCategory = NO;
-    textView.textContainerInset = UIEdgeInsetsMake(16, 16, 24, 16);
-    textView.linkTextAttributes = @{NSForegroundColorAttributeName:
-        ApolloThemeRuntimeColor(ApolloThemeTokenLink) ?: ApolloThemeAccentColor() ?: self.view.tintColor};
-    textView.attributedText = text;
-    textView.delegate = self;
-    [self.view insertSubview:textView atIndex:0];
-    self.textView = textView;
-    ApolloLog(@"[DuoPostContent] showing the post's text (%lu characters)", (unsigned long)text.length);
+    if (!sApolloDuoPostBodyColumns) sApolloDuoPostBodyColumns = [NSHashTable weakObjectsHashTable];
+    [sApolloDuoPostBodyColumns addObject:self];
+    ApolloLog(@"[DuoPostContent] waiting for the post's body");
 }
 
-// A link in the text opens as it would in the post: Reddit's through Apollo's
-// router (onto this post's stack), anything else in the in-app browser.
-- (void)openTextLink:(NSURL *)url {
-    if (!url) return;
-    NSString *host = url.host.lowercaseString;
-    BOOL reddit = [host isEqualToString:@"reddit.com"] || [host hasSuffix:@".reddit.com"]
-        || [host isEqualToString:@"redd.it"] || [host hasSuffix:@".redd.it"];
-    if (!url.host.length && [url.path hasPrefix:@"/"]) {
-        url = [NSURL URLWithString:url.absoluteString relativeToURL:[NSURL URLWithString:@"https://www.reddit.com"]].absoluteURL;
-        reddit = url != nil;
-    }
-    if (!url) return;
-    if (reddit) {
-        ApolloDuoSplitNoteLinkSource(self.textView);
-        if (ApolloRouteURLThroughApp(url)) return;
-    }
-    ApolloPresentWebURLFromViewController(self, url);
+- (void)layoutMediaHost {
+    UIView *mediaView = self.mediaHost;
+    if (!mediaView || mediaView == self.view) return;
+    CGFloat width = CGRectGetWidth(self.view.bounds);
+    CGRect frame = CGRectMake(0, 0, width, round(width * self.mediaRatio));
+    if (!CGRectEqualToRect(mediaView.frame, frame)) mediaView.frame = frame;
 }
 
-- (UIAction *)textView:(UITextView *)textView primaryActionForTextItem:(UITextItem *)textItem
-         defaultAction:(UIAction *)defaultAction API_AVAILABLE(ios(17.0)) {
-    if (textItem.contentType != UITextItemContentTypeLink) return defaultAction;
-    NSURL *url = textItem.link;
-    __weak ApolloDuoPostContentViewController *weakSelf = self;
-    return [UIAction actionWithHandler:^(__unused UIAction *action) { [weakSelf openTextLink:url]; }];
+- (void)adoptBody:(id)body {
+    id scroll = self.bodyScrollNode;
+    if (!scroll) return;
+    id current = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey);
+    if (current != body) {
+        objc_setAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey, body, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        ApolloLog(@"[DuoPostContent] showing the post's %@", ApolloClassMarkdownNode
+                  && [body isKindOfClass:ApolloClassMarkdownNode] ? @"text" : @"interactive widget");
+    }
+    // Also for the same body: a widget's height is set on it while the header
+    // lays out, which re-measures nothing here by itself.
+    ((void (*)(id, SEL))objc_msgSend)(scroll, @selector(setNeedsLayout));
 }
 
-- (BOOL)textView:(UITextView *)textView shouldInteractWithURL:(NSURL *)url inRange:(NSRange)range
-     interaction:(UITextItemInteraction)interaction {
-    if (interaction != UITextItemInteractionInvokeDefaultAction) return YES;
-    [self openTextLink:url];
-    return NO;
+- (void)releaseBody {
+    id scroll = self.bodyScrollNode;
+    if (!scroll) return;
+    id body = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey);
+    objc_setAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (body && [body respondsToSelector:@selector(supernode)]
+        && ((id (*)(id, SEL))objc_msgSend)(body, @selector(supernode)) == scroll) {
+        ((void (*)(id, SEL))objc_msgSend)(body, @selector(removeFromSupernode));
+        ApolloLog(@"[DuoPostContent] handed the body back to the post");
+    }
 }
 
 #pragma mark Web
@@ -775,3 +807,22 @@ static const CGFloat kApolloDuoPostContentBackStrip = 28;
 }
 
 @end
+
+void ApolloDuoPostContentOfferBody(id link, id body) {
+    if (!link || !body) return;
+    __weak id weakLink = link, weakBody = body;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id strongLink = weakLink, strongBody = weakBody;
+        if (!strongLink || !strongBody) return;
+        for (ApolloDuoPostContentViewController *column in sApolloDuoPostBodyColumns.allObjects) {
+            if (column.link == strongLink) [column adoptBody:strongBody];
+        }
+    });
+}
+
+void ApolloDuoPostContentReleaseBody(id link) {
+    if (!link) return;
+    for (ApolloDuoPostContentViewController *column in sApolloDuoPostBodyColumns.allObjects) {
+        if (column.link == link) [column releaseBody];
+    }
+}

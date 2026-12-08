@@ -53,3 +53,7 @@ BOOL ApolloDevvitFeedOwnsLink(id link);
 // Surface-agnostic and independent of the feed sub-toggle and of a widget that
 // gave up: an interactive post is never body-summarizable. Safe off-main.
 BOOL ApolloDevvitLinkShowsWidget(id link);
+
+// The comments header's widget host node while the live widget stands in for
+// the post's body there, else nil. Post & Thread shows it beside the comments.
+id ApolloDevvitCommentsHeaderWidgetHost(id headerCellNode);

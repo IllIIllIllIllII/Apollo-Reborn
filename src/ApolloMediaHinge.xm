@@ -5,6 +5,8 @@
 #import "ApolloMediaHinge.h"
 #import "ApolloDuoRail.h"
 #import "ApolloDuoSplitView.h"
+#import "ApolloDuoPostContent.h"
+#import "ApolloDevvitPosts.h"
 #import "ApolloTextureDecls.h"
 #import "ApolloState.h"
 #import "ApolloCommon.h"
@@ -588,14 +590,18 @@ static id ApolloDuoFeedLayoutSpec(id spec, CGFloat availableWidth, ApolloDuoFeed
     CGFloat availableWidth = range.max.width;
     ApolloDuoFeedGeometry *geometry = ApolloDuoCommentsPrepareCell(self, &range);
     id spec = %orig(range);
-    // Post & Thread shows a link post's page, or a text post's text, beside
-    // its comments; the header keeps its title, details and actions but leaves
-    // out the link card or the text.
+    // Post & Thread shows a link post's page, or a text or interactive post's
+    // body, beside its comments; the header keeps its title, details and
+    // actions but leaves out the link card or the body, which it hands to the
+    // column (the live widget stands in for the text when it shows).
     if (ApolloDuoPostSplitDropsLinkCard(self)) {
         id card = ApolloDuoMediaObjectIvar(self, "linkButtonNode");
         if (card) spec = ApolloDuoSpecLeavingOut(spec, card);
-        id body = ApolloDuoMediaObjectIvar(self, "bodyNode");
-        if (body) spec = ApolloDuoSpecLeavingOut(spec, body);
+        id body = ApolloDevvitCommentsHeaderWidgetHost(self) ?: ApolloDuoMediaObjectIvar(self, "bodyNode");
+        if (body) {
+            spec = ApolloDuoSpecLeavingOut(spec, body);
+            ApolloDuoPostContentOfferBody(ApolloDuoMediaObjectIvar(self, "link"), body);
+        }
     }
     return ApolloDuoFeedLayoutSpec(spec, availableWidth, geometry);
 }

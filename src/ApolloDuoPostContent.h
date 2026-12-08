@@ -5,11 +5,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Post & Thread (Duo, flat, landscape, Split View on): what a post shows in
 // the left column beside its comments. Media posts (images, galleries, videos,
-// GIFs) and text posts with pictures play in Gallery View's own pager,
-// embedded; link posts load their page in Safari's view controller, as
-// Apollo's in-app browser does, or with Link Posts set to Tap to Load show
-// their headline and preview until tapped. A text post with no pictures shows
-// its title and text there; one with neither keeps the feed rail beside it.
+// GIFs) play in Gallery View's own pager, embedded; link posts load their page
+// in Safari's view controller, as Apollo's in-app browser does, or with Link
+// Posts set to Tap to Load show their headline and preview until tapped. Text
+// posts show their text, pictures included, and interactive posts their live
+// widget, both as the comments header draws them; a text post with no text
+// keeps the feed rail beside it.
 @interface ApolloDuoPostContentViewController : UIViewController
 /// Whether `link` (an RDKLink) has content for the left column. Cached per link.
 + (BOOL)hasContentForLink:(nullable id)link;
@@ -19,6 +20,12 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, weak, readonly, nullable) id link;
 /// YES for media, NO for a web page.
 @property(nonatomic, readonly) BOOL showsMedia;
+/// YES when it shows text or a live widget the comments header leaves out:
+/// a text or interactive post's, or the text under a media post's pictures.
+@property(nonatomic, readonly) BOOL showsBody;
+/// YES when the comments header leaves something out for it: a link card or
+/// the post's body.
+@property(nonatomic, readonly) BOOL takesHeaderContent;
 /// Set before the column appears, from the feed card the post opened from, so
 /// the column picks up from it: the album page the card was on, the pictures
 /// it shows (by item), and the video it was playing.
@@ -37,5 +44,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// own Back swipe does.
 @property(nonatomic, copy, nullable) void (^edgeBack)(UIPanGestureRecognizer *pan);
 @end
+
+/// The comments header of `link` (an RDKLink) left `body` (its text or its
+/// interactive widget) out of its layout: the post's column, if one is up,
+/// shows it. Any thread.
+FOUNDATION_EXTERN void ApolloDuoPostContentOfferBody(id _Nullable link, id _Nullable body);
+/// Every column showing `link` lets go of its body, so the comments header
+/// takes it back when it next lays out. Main thread.
+FOUNDATION_EXTERN void ApolloDuoPostContentReleaseBody(id _Nullable link);
 
 NS_ASSUME_NONNULL_END

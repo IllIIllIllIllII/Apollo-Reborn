@@ -1156,7 +1156,7 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     if (!self.postContent && rail && self.postContentSplitEnabled && ApolloDuoPostContentCandidate(top)
         && ApolloDuoPostContentInstall(self, top)) {
         self.postContentReserved = YES;
-        ApolloDuoPostContentCollapseHeader(top, YES, !self.postContent.showsMedia);
+        ApolloDuoPostContentCollapseHeader(top, YES, self.postContent.takesHeaderContent);
     }
     if (!self.postContent) return;
     ApolloDuoPostContentPlace(self, ApolloDuoPostContentWidth(self));
@@ -2584,7 +2584,7 @@ static void ApolloDuoPostContentArrive(ApolloDuoSplitHost *host, UIViewControlle
         return;
     }
     host.postContentReserved = YES;
-    ApolloDuoPostContentCollapseHeader(page, YES, !host.postContent.showsMedia);
+    ApolloDuoPostContentCollapseHeader(page, YES, host.postContent.takesHeaderContent);
     ApolloDuoFeedRailApplyInsets(host, page, nil);
     [host setFeedRailShown:NO];
     ApolloDuoPostContentPlace(host, ApolloDuoPostContentWidth(host));
@@ -2637,6 +2637,9 @@ BOOL ApolloDuoPostSplitDropsLinkCard(id headerCellNode) {
 static void ApolloDuoPostContentDropLinkCard(UIViewController *page, BOOL drop) {
     UITableView *table = ApolloDuoSplitFindTable(page.viewIfLoaded);
     id tableNode = [table respondsToSelector:@selector(tableNode)] ? ((id (*)(id, SEL))objc_msgSend)(table, @selector(tableNode)) : nil;
+    // The column lets go of the text or widget first, so the header's next
+    // layout takes it back.
+    if (!drop) ApolloDuoPostContentReleaseBody(ApolloObjectIvar(page, "link"));
     if (!tableNode || [objc_getAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard) boolValue] == drop) return;
     objc_setAssociatedObject(tableNode, &kDuoPostSplitDropsLinkCard, drop ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ApolloLog(@"[DuoPostContent] link card or text %@", drop ? @"left out beside the column" : @"back in the post");
@@ -3029,7 +3032,7 @@ static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
         arrives = ApolloDuoPostContentInstall(host, to);
         if (arrives) {
             host.postContentReserved = YES;
-            ApolloDuoPostContentCollapseHeader(to, YES, !host.postContent.showsMedia);
+            ApolloDuoPostContentCollapseHeader(to, YES, host.postContent.takesHeaderContent);
             // A post pushed over another arrives on top of its column.
             if (push && host.leavingPostContent.viewIfLoaded.superview == host.view)
                 [host.view insertSubview:host.postContent.view aboveSubview:host.leavingPostContent.view];
@@ -3229,7 +3232,7 @@ static void ApolloDuoPostContentShow(ApolloDuoSplitHost *host, UIViewController 
     UIView *hostView = host.view;
     UIView *feedView = host.postsNavigation.view;
     UITableView *table = ApolloDuoSplitFindTable(page.view);
-    BOOL linkCard = !content.showsMedia;
+    BOOL linkCard = content.takesHeaderContent;
     // Lays the comments out beside the column, keeping the reader's place.
     void (^split)(void) = ^{
         ApolloDuoFeedAnchor *anchor = ApolloDuoCaptureFeedAnchor(table);
