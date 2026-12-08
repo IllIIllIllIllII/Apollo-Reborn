@@ -40,7 +40,8 @@ NS_ASSUME_NONNULL_BEGIN
 // Shown inside another screen (the Duo's post split) instead of presented:
 // no Done button, no swipe to close, no post card and no rotation offer, but a
 // Full Screen button that opens the pages in a presented viewer, and the mute
-// button in the video bar. Set before the view loads.
+// button in the video bar. That viewer also has mute in its video bar and no
+// rotation offer. Set before the view loads.
 @property (nonatomic) BOOL embedded;
 // Index of the picture currently on screen.
 @property (nonatomic, readonly) NSInteger currentIndex;

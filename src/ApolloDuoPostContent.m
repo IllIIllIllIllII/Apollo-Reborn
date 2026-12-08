@@ -507,6 +507,19 @@ static id ApolloDuoPostColumnSpec(NSArray *children, CGFloat spacing, BOOL cente
 static NSMutableDictionary<NSString *, NSPointerArray *> *sApolloDuoPostOfferedBodies;
 static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColumns;
 
+void ApolloDuoPostContentDrawNewNode(id node) {
+    if (!node || !sApolloDuoPostBodyColumns.count) return;
+    Class scrollClass = ApolloDuoPostBodyScrollNodeClass();
+    id ancestor = node;
+    for (int depth = 0; ancestor && depth < 8; depth++) {
+        ancestor = ((id (*)(id, SEL))objc_msgSend)(ancestor, @selector(supernode));
+        if (scrollClass && [ancestor isKindOfClass:scrollClass]) {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(node, @selector(recursivelyEnsureDisplaySynchronously:), YES);
+            return;
+        }
+    }
+}
+
 - (void)installBody {
     Class scrollClass = ApolloDuoPostBodyScrollNodeClass();
     if (!scrollClass || !ApolloClassASInsetLayoutSpec || !ApolloClassASStackLayoutSpec || !ApolloClassASBackgroundLayoutSpec

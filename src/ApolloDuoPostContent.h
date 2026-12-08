@@ -52,5 +52,10 @@ FOUNDATION_EXTERN void ApolloDuoPostContentOfferBody(id _Nullable header, id _Nu
 /// Every column showing `link` lets go of its body, so the comments header
 /// takes it back when it next lays out. Main thread.
 FOUNDATION_EXTERN void ApolloDuoPostContentReleaseBody(id _Nullable link);
+/// Apollo rebuilds a poll's options when the post updates (once its comments
+/// load, or after a vote), and Texture draws new nodes in the background: in a
+/// column they showed blank for a frame. A node that has just laid out inside
+/// a column's body draws now, before the frame shows. Main thread.
+FOUNDATION_EXTERN void ApolloDuoPostContentDrawNewNode(id _Nullable node);
 
 NS_ASSUME_NONNULL_END

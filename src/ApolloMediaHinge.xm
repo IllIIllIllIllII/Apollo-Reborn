@@ -622,6 +622,15 @@ static id ApolloDuoFeedLayoutSpec(id spec, CGFloat availableWidth, ApolloDuoFeed
 }
 %end
 
+// A poll option Apollo rebuilt in the Post & Thread column draws as soon as it
+// has laid out (ApolloDuoPostContentDrawNewNode).
+%hook _TtC6Apollo14PollOptionNode
+- (void)layoutDidFinish {
+    %orig;
+    ApolloDuoPostContentDrawNewNode(self);
+}
+%end
+
 %hook _TtC6Apollo23RichMediaHeaderCellNode
 - (id)layoutSpecThatFits:(struct ApolloTextureSizeRange)range {
     CGFloat availableWidth = range.max.width;

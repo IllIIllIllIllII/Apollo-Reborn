@@ -569,11 +569,12 @@ static UIButton *ApolloGalleryChromeButton(UIImage *symbol, NSString *title, UIV
 // its page, video time and mute back when it closes.
 @property (nonatomic, strong, nullable) UIButton *fullScreenButton;
 @property (nonatomic, strong, nullable) UIView *fullScreenHost;
-// Embedded: the mute control, in the transport bar after the duration.
+// Embedded, and full screen from it: the mute control, in the transport bar
+// after the duration.
 @property (nonatomic, strong, nullable) UIButton *barMuteButton;
 // Opened full screen from an embedded viewer: its pages are one post's, which
 // the screen beneath already shows. No details card (its tap would open the
-// post again), and no counter for a lone picture.
+// post again), no counter for a lone picture, and no rotation offer.
 @property (nonatomic) BOOL showsOnePost;
 @property (nonatomic, strong) UIView *infoPanel;
 @property (nonatomic, strong, nullable) UIView *infoPanelMaterial;
@@ -1069,7 +1070,7 @@ static UIInterfaceOrientation ApolloGalleryInterfaceOrientationForDevice(UIDevic
 }
 
 - (void)apollo_updateRotationOffer {
-    if (self.isDismissing || self.embedded || !ApolloGallerySmartRotationLockEnabled()) {
+    if (self.isDismissing || self.embedded || self.showsOnePost || !ApolloGallerySmartRotationLockEnabled()) {
         [self apollo_hideRotationOffer];
         return;
     }
@@ -1168,7 +1169,7 @@ static UIInterfaceOrientation ApolloGalleryInterfaceOrientationForDevice(UIDevic
     self.back15Button.accessibilityLabel = @"Back 15 seconds";
     self.forward15Button = transportButton(@"goforward.15", @selector(apollo_forward15Tapped));
     self.forward15Button.accessibilityLabel = @"Forward 15 seconds";
-    if (self.embedded) {
+    if (self.embedded || self.showsOnePost) {
         self.barMuteButton = transportButton(@"speaker.slash.fill", @selector(apollo_muteTapped));
         self.barMuteButton.hidden = YES;
     }
@@ -2095,7 +2096,8 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 - (void)apollo_updateMuteButton {
     ApolloGalleryItem *item = [self apollo_currentItem];
     BOOL showsMute = item.playsAsVideo && item.kind == ApolloGalleryMediaKindVideo;
-    // Embedded, it sits in the transport bar after the duration.
+    // Embedded and full screen from it, it sits in the transport bar after the
+    // duration.
     UIButton *button = self.barMuteButton ?: self.muteButton;
     self.muteHost.hidden = !showsMute || self.barMuteButton;
     self.barMuteButton.hidden = !showsMute;
