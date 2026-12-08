@@ -1,4 +1,5 @@
 #import "ApolloDuoPostContent.h"
+#import "ApolloDevvitPosts.h"
 #import "ApolloFeedMediaMenu.h"
 #import "ApolloFrameRate.h"
 #import "ApolloGalleryFeed.h"
@@ -8,7 +9,9 @@
 #import "ApolloState.h"
 #import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
+#import "settings/ApolloSettingsRouter.h"
 #import "ApolloCommon.h"
+#import "ApolloSwiftRuntime.h"
 #import "ApolloClasses.h"
 #import <SafariServices/SafariServices.h>
 #import <objc/message.h>
@@ -19,6 +22,7 @@ typedef NS_ENUM(NSInteger, ApolloDuoPostContentKind) {
     ApolloDuoPostContentKindMedia,
     ApolloDuoPostContentKindWeb,
     ApolloDuoPostContentKindText,
+    ApolloDuoPostContentKindCrosspost,
 };
 
 // On an RDKLink: its ApolloDuoPostContentKind, worked out once.
@@ -92,18 +96,50 @@ static BOOL ApolloDuoPostHasText(id link) {
     return [visible stringByTrimmingCharactersInSet:blank].length > 0;
 }
 
+static BOOL ApolloDuoPostHasPoll(id link) {
+    return ApolloDuoPostObject(link, @selector(poll)) != nil;
+}
+
+// A crosspost, or a link post to another Reddit post or comment: Apollo
+// draws a card of the post it shares, which opens it in the app.
+static BOOL ApolloDuoPostIsCrosspost(id link) {
+    if (ApolloDuoPostObject(link, @selector(crosspostParent))) return YES;
+    if (!link || ApolloDuoPostIsSelf(link)) return NO;
+    NSURL *url = ApolloDuoPostObject(link, @selector(URL));
+    if (![url isKindOfClass:NSURL.class]) return NO;
+    NSString *host = url.host.lowercaseString;
+    // redd.it's own subdomains (i., v., preview.) serve media.
+    if ([host isEqualToString:@"redd.it"]) return url.path.length > 1;
+    BOOL reddit = [host isEqualToString:@"reddit.com"] || [host hasSuffix:@".reddit.com"];
+    return reddit && [url.path rangeOfString:@"/comments/"].location != NSNotFound;
+}
+
+// An interactive post (Reddit's Developer Platform), whether or not Live
+// Interactive Posts is on: its text is Reddit's fallback for old Reddit,
+// linking the post itself.
+static BOOL ApolloDuoPostIsInteractive(id link) {
+    if (!ApolloDuoPostIsSelf(link)) return NO;
+    NSString *text = ApolloDuoPostObject(link, @selector(selfText));
+    NSString *name = ApolloDuoPostKey(link);
+    if (![text isKindOfClass:NSString.class] || !name) return NO;
+    return ApolloDevvitSelfTextIsInteractiveForPostID(text, [name hasPrefix:@"t3_"] ? [name substringFromIndex:3] : name);
+}
+
 static ApolloDuoPostContentKind ApolloDuoPostContentKindForLink(id link, ApolloGalleryFeed **feedOut) {
     if (!link) return ApolloDuoPostContentKindNone;
     NSNumber *cached = objc_getAssociatedObject(link, &kApolloDuoPostContentKindKey);
     if (cached && !feedOut) return (ApolloDuoPostContentKind)cached.integerValue;
     ApolloGalleryFeed *feed = ApolloDuoPostMediaFeed(link);
+    // A crosspost shows the card of the post it shares, even of a link.
     ApolloDuoPostContentKind kind = feed ? ApolloDuoPostContentKindMedia
+        : ApolloDuoPostIsCrosspost(link) ? ApolloDuoPostContentKindCrosspost
         : ApolloDuoPostWebURL(link) ? ApolloDuoPostContentKindWeb
-        : ApolloDuoPostHasText(link) ? ApolloDuoPostContentKindText : ApolloDuoPostContentKindNone;
+        : ApolloDuoPostHasText(link) || ApolloDuoPostHasPoll(link) ? ApolloDuoPostContentKindText
+        : ApolloDuoPostContentKindNone;
     // A post opened from a link has its JSON only once its comments load, so
     // nothing to show isn't final until then.
-    if (!cached) ApolloLog(@"[DuoPostContent] post kind %ld (self %d, text %d)", (long)kind,
-                           ApolloDuoPostIsSelf(link), ApolloDuoPostHasText(link));
+    if (!cached) ApolloLog(@"[DuoPostContent] post kind %ld (self %d, text %d, poll %d)", (long)kind,
+                           ApolloDuoPostIsSelf(link), ApolloDuoPostHasText(link), ApolloDuoPostHasPoll(link));
     if (kind != ApolloDuoPostContentKindNone || ApolloGallerySourcePostForLink(link))
         objc_setAssociatedObject(link, &kApolloDuoPostContentKindKey, @(kind), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (feedOut) *feedOut = feed;
@@ -137,6 +173,11 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     return stored ? [stored boolValue] : YES;
 }
 
+@interface NSObject (ApolloDuoPostTexture)
+// ASDisplayNode's: a node whose view the block makes.
+- (instancetype)initWithViewBlock:(UIView *(^)(void))viewBlock;
+@end
+
 @interface ApolloDuoPostContentViewController () <SFSafariViewControllerDelegate, UIGestureRecognizerDelegate>
 @property(nonatomic, strong) UIPanGestureRecognizer *edgePan;
 @property(nonatomic, weak, readwrite) id link;
@@ -147,10 +188,19 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 @property(nonatomic, strong) ApolloGalleryImageRequest *coverRequest;
 @property(nonatomic, strong) NSURL *pageURL;
 @property(nonatomic, strong) SFSafariViewController *safari;
-// A text or interactive post's body, borrowed from the comments header.
+// A text or interactive post's body, a poll, or a crosspost's card,
+// borrowed from the comments header.
 @property(nonatomic, readwrite) BOOL showsBody;
 @property(nonatomic, strong) id bodyScrollNode;
 @property(nonatomic, copy) NSString *postKey;
+// An interactive post: with Live Interactive Posts off, the column offers the
+// setting in place of Reddit's fallback text.
+@property(nonatomic) BOOL interactive;
+@property(nonatomic, strong) UIView *interactivePrompt;
+// The comments header that last handed its body over, to rebuild it once
+// Live Interactive Posts turns on.
+@property(nonatomic, weak) id bodyHeader;
+@property(nonatomic, strong) id settingsObserver;
 // Tap to Load: the post's headline and preview until a tap loads the page.
 @property(nonatomic, strong) UIView *linkPreview;
 @property(nonatomic, strong) ApolloGalleryImageRequest *linkPreviewRequest;
@@ -162,7 +212,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 @property(nonatomic, weak) AVPlayer *feedPlayer;
 @property(nonatomic, weak) AVPlayerItem *feedPlayerItem;
 @property(nonatomic) CMTime feedPlaybackTime;
-- (void)adoptBody:(id)body;
+- (void)adoptPieces:(NSArray *)pieces header:(id)header;
 - (void)releaseBody;
 @end
 
@@ -183,7 +233,9 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     content.feed = kind == ApolloDuoPostContentKindMedia ? feed : nil;
     content.showsMedia = content.feed != nil;
     content.pageURL = content.feed ? nil : ApolloDuoPostWebURL(link);
-    content.showsBody = !content.feed && !content.pageURL && kind == ApolloDuoPostContentKindText;
+    content.showsBody = !content.feed && !content.pageURL
+        && (kind == ApolloDuoPostContentKindText || kind == ApolloDuoPostContentKindCrosspost);
+    content.interactive = content.showsBody && kind == ApolloDuoPostContentKindText && ApolloDuoPostIsInteractive(link);
     if (!content.feed && !content.pageURL && !content.showsBody) return nil;
     return content;
 }
@@ -191,6 +243,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 - (void)dealloc {
     [_coverRequest cancel];
     [_linkPreviewRequest cancel];
+    if (_settingsObserver) [NSNotificationCenter.defaultCenter removeObserver:_settingsObserver];
     [self releaseBody];
 }
 
@@ -205,9 +258,14 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
         if (first.shouldBlurThumbnail) [self installCover:first];
         else [self embedViewer];
     } else if (self.showsBody) {
-        // The card color the post's header draws its text on.
-        self.view.backgroundColor = ApolloThemeCardBackgroundColor() ?: UIColor.secondarySystemGroupedBackgroundColor;
-        [self installBody];
+        self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemGroupedBackgroundColor;
+        [self updateInteractivePrompt];
+        if (self.interactive) {
+            __weak ApolloDuoPostContentViewController *weakSelf = self;
+            self.settingsObserver = [NSNotificationCenter.defaultCenter
+                addObserverForName:ApolloDevvitFeedOwnershipChangedNotification object:nil queue:NSOperationQueue.mainQueue
+                        usingBlock:^(__unused NSNotification *note) { [weakSelf updateInteractivePrompt]; }];
+        }
     } else {
         self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
         if (sDuoPostLinksLoadAutomatically) [self installSafari];
@@ -223,6 +281,11 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     self.edge.userInteractionEnabled = NO;
     self.edge.backgroundColor = ApolloThemeSeparatorColor() ?: UIColor.separatorColor;
     [self.view addSubview:self.edge];
+}
+
+- (void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    [self applyContentTop];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -344,10 +407,13 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 
 // The post's body moves here from the comments header, as Apollo built it:
 // its text (Apollo's own markdown node, so the fonts, text size, spoilers,
-// tables, inline pictures and link taps are the post's), or an interactive
-// post's live widget. The header leaves it out of its layout meanwhile
-// (ApolloMediaHinge) and offers it here each time it lays out; Texture moves
-// it back into the header once the header includes it again.
+// tables, inline pictures and link taps are the post's) and its poll, or the
+// card of the post a crosspost or a link to Reddit shares, on a card; or an
+// interactive post's live widget, edge to edge. The header leaves them out of
+// its layout meanwhile (ApolloMediaHinge) and offers them here each time it
+// lays out; Texture moves them back into the header once the header includes
+// them again. A body that fits the column sits in its middle; a longer one
+// starts level with the post's title.
 
 typedef struct { CGSize min; CGSize max; } ApolloDuoPostSizeRange;
 
@@ -369,21 +435,52 @@ static Class ApolloDuoPostBodyScrollNodeClass(void) {
 }
 
 static char kApolloDuoPostBodyLinkKey;
-static char kApolloDuoPostBodyNodeKey;
+// On the scroll node, for its layout, which may run off the main thread: the
+// pieces it shows (an NSArray), the card behind them, and the space kept
+// clear above and below them.
+static char kApolloDuoPostBodyPiecesKey;
+static char kApolloDuoPostBodyCardKey;
+static char kApolloDuoPostBodyTopKey;
+static char kApolloDuoPostBodyBottomKey;
 
-static BOOL ApolloDuoPostBodyIsText(id body) {
-    return ApolloClassMarkdownNode && [body isKindOfClass:ApolloClassMarkdownNode];
+// Apollo's own pieces go on the card; the live widget is the one that isn't.
+static BOOL ApolloDuoPostPiecesAreWidget(NSArray *pieces) {
+    if (pieces.count != 1) return NO;
+    id piece = pieces.firstObject;
+    return !(ApolloClassMarkdownNode && [piece isKindOfClass:ApolloClassMarkdownNode])
+        && !(ApolloClassPollNode && [piece isKindOfClass:ApolloClassPollNode])
+        && !(ApolloClassCrosspostNode && [piece isKindOfClass:ApolloClassCrosspostNode])
+        && !(ApolloClassLinkButtonNode && [piece isKindOfClass:ApolloClassLinkButtonNode]);
 }
+
+static id ApolloDuoPostInsetSpec(UIEdgeInsets insets, id child) {
+    return ((id (*)(id, SEL, UIEdgeInsets, id))objc_msgSend)(ApolloClassASInsetLayoutSpec,
+        @selector(insetLayoutSpecWithInsets:child:), insets, child);
+}
+
+// A vertical stack whose children take its width. Texture's enums: direction
+// vertical 0, justify start 0 or center 1, align items stretch 3.
+static id ApolloDuoPostColumnSpec(NSArray *children, CGFloat spacing, BOOL centered) {
+    id stack = [ApolloClassASStackLayoutSpec new];
+    ((void (*)(id, SEL, NSUInteger))objc_msgSend)(stack, @selector(setDirection:), 0);
+    ((void (*)(id, SEL, NSUInteger))objc_msgSend)(stack, @selector(setJustifyContent:), centered ? 1 : 0);
+    ((void (*)(id, SEL, NSUInteger))objc_msgSend)(stack, @selector(setAlignItems:), 3);
+    ((void (*)(id, SEL, CGFloat))objc_msgSend)(stack, @selector(setSpacing:), spacing);
+    ((void (*)(id, SEL, id))objc_msgSend)(stack, @selector(setChildren:), children);
+    return stack;
+}
+
 // Bodies the comments headers have left out, by post, until they take them
 // back: a column that loads after its header laid out finds its body here.
-static NSMapTable *sApolloDuoPostOfferedBodies;
+// Each entry holds the header (weak) and its pieces (weak).
+static NSMutableDictionary<NSString *, NSPointerArray *> *sApolloDuoPostOfferedBodies;
 static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColumns;
 
 - (void)installBody {
     Class scrollClass = ApolloDuoPostBodyScrollNodeClass();
-    Class insetClass = ApolloClassASInsetLayoutSpec;
-    if (!scrollClass || !insetClass) {
-        ApolloLog(@"[DuoPostContent] no scroll node class; the body stays in the post");
+    if (!scrollClass || !ApolloClassASInsetLayoutSpec || !ApolloClassASStackLayoutSpec || !ApolloClassASBackgroundLayoutSpec
+        || !ApolloClassASDisplayNode) {
+        ApolloLog(@"[DuoPostContent] missing Texture classes; the body stays in the post");
         return;
     }
     id scroll = [scrollClass new];
@@ -392,36 +489,83 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
     objc_setAssociatedObject(scroll, &kApolloDuoPostBodyLinkKey, link, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     Ivar linkIvar = class_getInstanceVariable(scrollClass, "link");
     if (linkIvar) object_setIvar(scroll, linkIvar, link);
+    // The card is a plain view, so its color follows light and dark itself.
+    UIColor *cardColor = ApolloThemeCardBackgroundColor() ?: UIColor.secondarySystemGroupedBackgroundColor;
+    id card = [[ApolloClassASDisplayNode alloc] initWithViewBlock:^UIView *{
+        UIView *view = [UIView new];
+        view.backgroundColor = cardColor;
+        view.layer.cornerRadius = 20;
+        view.layer.cornerCurve = kCACornerCurveContinuous;
+        return view;
+    }];
+    objc_setAssociatedObject(scroll, &kApolloDuoPostBodyCardKey, card, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ((void (*)(id, SEL, BOOL))objc_msgSend)(scroll, @selector(setAutomaticallyManagesSubnodes:), YES);
     ((void (*)(id, SEL, BOOL))objc_msgSend)(scroll, @selector(setAutomaticallyManagesContentSize:), YES);
     ((void (*)(id, SEL, NSUInteger))objc_msgSend)(scroll, @selector(setScrollableDirections:),
                                                   UISwipeGestureRecognizerDirectionUp | UISwipeGestureRecognizerDirectionDown);
-    // Texture may lay this out off the main thread: it reads the body from
-    // the node itself, never from the controller.
-    id (^spec)(id, ApolloDuoPostSizeRange) = ^id(id node, __unused ApolloDuoPostSizeRange range) {
-        id body = objc_getAssociatedObject(node, &kApolloDuoPostBodyNodeKey);
-        Class stackClass = ApolloClassASStackLayoutSpec;
-        if (!body) return stackClass ? [stackClass new] : nil;
-        // A widget runs edge to edge, as in the post; text gets the margins.
-        UIEdgeInsets insets = ApolloDuoPostBodyIsText(body) ? UIEdgeInsetsMake(16, 24, 32, 24) : UIEdgeInsetsMake(12, 0, 24, 0);
-        return ((id (*)(id, SEL, UIEdgeInsets, id))objc_msgSend)(insetClass,
-            @selector(insetLayoutSpecWithInsets:child:), insets, body);
+    // The scroll node lays its content out at least as tall as itself, so a
+    // centered stack fills the column between the margins.
+    id (^spec)(id, ApolloDuoPostSizeRange) = ^id(id node, ApolloDuoPostSizeRange range) {
+        NSArray *pieces = objc_getAssociatedObject(node, &kApolloDuoPostBodyPiecesKey);
+        if (!pieces.count) return [ApolloClassASStackLayoutSpec new];
+        CGFloat top = [objc_getAssociatedObject(node, &kApolloDuoPostBodyTopKey) doubleValue];
+        CGFloat bottom = [objc_getAssociatedObject(node, &kApolloDuoPostBodyBottomKey) doubleValue];
+        id backing = objc_getAssociatedObject(node, &kApolloDuoPostBodyCardKey);
+        BOOL widget = ApolloDuoPostPiecesAreWidget(pieces);
+        // Built twice, once to measure: a spec is used in one layout only.
+        id (^content)(void) = ^id {
+            if (widget) return pieces.firstObject;
+            id inner = ApolloDuoPostInsetSpec(UIEdgeInsetsMake(20, 20, 20, 20), ApolloDuoPostColumnSpec(pieces, 16, NO));
+            if (backing) {
+                inner = ((id (*)(id, SEL, id, id))objc_msgSend)(ApolloClassASBackgroundLayoutSpec,
+                    @selector(backgroundLayoutSpecWithChild:background:), inner, backing);
+            }
+            return ApolloDuoPostInsetSpec(UIEdgeInsetsMake(0, 16, 0, 16), inner);
+        };
+        // Even margins, so it sits in the middle of the column; the bottom
+        // one also keeps clear of the home indicator.
+        CGFloat edge = bottom + 16;
+        CGFloat room = range.min.height - 2 * edge;
+        BOOL fits = NO;
+        if (room > 0 && range.max.width > 0 && range.max.width < CGFLOAT_MAX) {
+            ApolloDuoPostSizeRange measure = {{range.max.width, 0}, {range.max.width, CGFLOAT_MAX}};
+            id layout = ((id (*)(id, SEL, ApolloDuoPostSizeRange))objc_msgSend)(content(), @selector(layoutThatFits:), measure);
+            fits = layout && ((CGSize (*)(id, SEL))objc_msgSend)(layout, @selector(size)).height <= room;
+        }
+        return ApolloDuoPostInsetSpec(UIEdgeInsetsMake(fits ? edge : top + 16, 0, edge, 0),
+                                      ApolloDuoPostColumnSpec(@[content()], 0, fits));
     };
     ((void (*)(id, SEL, id))objc_msgSend)(scroll, @selector(setLayoutSpecBlock:), spec);
     UIView *view = ((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view));
     view.frame = self.view.bounds;
     view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     view.backgroundColor = UIColor.clearColor;
-    if ([view isKindOfClass:UIScrollView.class]) ((UIScrollView *)view).alwaysBounceVertical = YES;
+    if ([view isKindOfClass:UIScrollView.class]) {
+        UIScrollView *scrollView = (UIScrollView *)view;
+        scrollView.alwaysBounceVertical = YES;
+        // The layout keeps the floating buttons' and home indicator's space.
+        scrollView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    }
     [self.view insertSubview:view atIndex:0];
     self.bodyScrollNode = scroll;
     [self applyContentTop];
     if (!sApolloDuoPostBodyColumns) sApolloDuoPostBodyColumns = [NSHashTable weakObjectsHashTable];
     [sApolloDuoPostBodyColumns addObject:self];
     // The header may have handed its body over before this column loaded.
-    id offered = self.postKey ? [sApolloDuoPostOfferedBodies objectForKey:self.postKey] : nil;
-    if (offered) [self adoptBody:offered];
+    NSPointerArray *offered = self.postKey ? sApolloDuoPostOfferedBodies[self.postKey] : nil;
+    NSArray *offeredObjects = offered.allObjects;
+    if (offered.count && [offered pointerAtIndex:0] && offeredObjects.count > 1)
+        [self adoptPieces:[offeredObjects subarrayWithRange:NSMakeRange(1, offeredObjects.count - 1)] header:offeredObjects.firstObject];
     else ApolloLog(@"[DuoPostContent] waiting for the post's body");
+}
+
+- (void)removeBody {
+    id scroll = self.bodyScrollNode;
+    if (!scroll) return;
+    [self releaseBody];
+    [((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view)) removeFromSuperview];
+    self.bodyScrollNode = nil;
+    [sApolloDuoPostBodyColumns removeObject:self];
 }
 
 - (void)setContentTop:(CGFloat)contentTop {
@@ -430,64 +574,216 @@ static NSHashTable<ApolloDuoPostContentViewController *> *sApolloDuoPostBodyColu
     [self applyContentTop];
 }
 
+// Where a long body starts (level with the post's title) and the space kept
+// below (the home indicator), for the body's layout and the cards'.
 - (void)applyContentTop {
-    UIView *view = self.bodyScrollNode ? ((UIView *(*)(id, SEL))objc_msgSend)(self.bodyScrollNode, @selector(view)) : nil;
-    if (![view isKindOfClass:UIScrollView.class]) return;
-    UIScrollView *scrollView = (UIScrollView *)view;
-    UIEdgeInsets insets = scrollView.contentInset;
-    if (insets.top == self.contentTop) return;
-    BOOL atTop = scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 1;
-    insets.top = self.contentTop;
-    scrollView.contentInset = insets;
-    scrollView.verticalScrollIndicatorInsets = insets;
-    if (atTop) scrollView.contentOffset = CGPointMake(0, -scrollView.adjustedContentInset.top);
-}
-
-- (void)adoptBody:(id)body {
+    CGFloat top = self.contentTop, bottom = self.viewIfLoaded.safeAreaInsets.bottom;
+    UIEdgeInsets margins = UIEdgeInsetsMake(bottom + 16, 16, bottom + 16, 16);
+    self.linkPreview.layoutMargins = margins;
+    self.interactivePrompt.layoutMargins = margins;
     id scroll = self.bodyScrollNode;
     if (!scroll) return;
-    id current = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey);
-    if (current != body) {
-        objc_setAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey, body, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        ApolloLog(@"[DuoPostContent] showing the post's %@", ApolloDuoPostBodyIsText(body) ? @"text" : @"interactive widget");
-    }
-    // Also for the same body: a widget's height is set on it while the header
-    // lays out, which re-measures nothing here by itself.
+    NSNumber *oldTop = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyTopKey);
+    NSNumber *oldBottom = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyBottomKey);
+    if (oldTop && oldBottom && oldTop.doubleValue == top && oldBottom.doubleValue == bottom) return;
+    objc_setAssociatedObject(scroll, &kApolloDuoPostBodyTopKey, @(top), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(scroll, &kApolloDuoPostBodyBottomKey, @(bottom), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *view = ((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view));
+    if ([view isKindOfClass:UIScrollView.class])
+        ((UIScrollView *)view).verticalScrollIndicatorInsets = UIEdgeInsetsMake(top, 0, bottom, 0);
     ((void (*)(id, SEL))objc_msgSend)(scroll, @selector(setNeedsLayout));
-    if (current == body) return;
-    // Back from the header (after the app or the post was away), the text
+}
+
+- (void)adoptPieces:(NSArray *)pieces header:(id)header {
+    id scroll = self.bodyScrollNode;
+    if (!scroll || !pieces.count) return;
+    if (header) self.bodyHeader = header;
+    NSArray *current = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyPiecesKey);
+    BOOL changed = ![current isEqualToArray:pieces];
+    if (changed) {
+        objc_setAssociatedObject(scroll, &kApolloDuoPostBodyPiecesKey, [pieces copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        ApolloLog(@"[DuoPostContent] showing the post's %@ (%lu pieces)",
+                  ApolloDuoPostPiecesAreWidget(pieces) ? @"interactive widget" : @"body", (unsigned long)pieces.count);
+    }
+    // Also for the same pieces: a widget's height is set on it while the
+    // header lays out, which re-measures nothing here by itself.
+    ((void (*)(id, SEL))objc_msgSend)(scroll, @selector(setNeedsLayout));
+    if (!changed) return;
+    // Back from the header (after the app or the post was away), a piece
     // comes with its drawing cleared and the header's off-screen state: once
     // it has joined the column, give it the column's state and draw it again.
     __weak ApolloDuoPostContentViewController *weakSelf = self;
+    NSArray *adopted = [pieces copy];
     dispatch_async(dispatch_get_main_queue(), ^{
         ApolloDuoPostContentViewController *column = weakSelf;
         id liveScroll = column.bodyScrollNode;
-        if (!liveScroll || objc_getAssociatedObject(liveScroll, &kApolloDuoPostBodyNodeKey) != body) return;
+        NSArray *shown = liveScroll ? objc_getAssociatedObject(liveScroll, &kApolloDuoPostBodyPiecesKey) : nil;
+        if (![shown isEqualToArray:adopted]) return;
         ((void (*)(id, SEL))objc_msgSend)(liveScroll, @selector(layoutIfNeeded));
-        if (((id (*)(id, SEL))objc_msgSend)(body, @selector(supernode)) != liveScroll) {
-            ApolloLog(@"[DuoPostContent] the body didn't join the column");
-            return;
-        }
         NSUInteger state = ((NSUInteger (*)(id, SEL))objc_msgSend)(liveScroll, @selector(interfaceState));
-        ((void (*)(id, SEL, NSUInteger))objc_msgSend)(body, @selector(recursivelySetInterfaceState:), state);
-        ((void (*)(id, SEL, BOOL))objc_msgSend)(body, @selector(recursivelyEnsureDisplaySynchronously:), YES);
+        for (id piece in adopted) {
+            if (((id (*)(id, SEL))objc_msgSend)(piece, @selector(supernode)) != liveScroll) {
+                ApolloLog(@"[DuoPostContent] a piece of the body didn't join the column");
+                continue;
+            }
+            ((void (*)(id, SEL, NSUInteger))objc_msgSend)(piece, @selector(recursivelySetInterfaceState:), state);
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(piece, @selector(recursivelyEnsureDisplaySynchronously:), YES);
+        }
     });
 }
 
 - (void)releaseBody {
     id scroll = self.bodyScrollNode;
     if (!scroll) return;
-    id body = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey);
-    objc_setAssociatedObject(scroll, &kApolloDuoPostBodyNodeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!body || ((id (*)(id, SEL))objc_msgSend)(body, @selector(supernode)) != scroll) return;
-    // A layout without the body takes it out, so the column's layout matches
-    // what it holds: removing it by hand left the body in the last layout, and
-    // a later layout with it again then saw nothing to add.
+    NSArray *pieces = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyPiecesKey);
+    objc_setAssociatedObject(scroll, &kApolloDuoPostBodyPiecesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!pieces.count) return;
+    // A layout without the pieces takes them out, so the column's layout
+    // matches what it holds: removing one by hand left it in the last layout,
+    // and a later layout with it again then saw nothing to add.
     ((void (*)(id, SEL))objc_msgSend)(scroll, @selector(setNeedsLayout));
     [((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view)) layoutIfNeeded];
-    if (((id (*)(id, SEL))objc_msgSend)(body, @selector(supernode)) == scroll)
-        ((void (*)(id, SEL))objc_msgSend)(body, @selector(removeFromSupernode));
+    for (id piece in pieces) {
+        if (((id (*)(id, SEL))objc_msgSend)(piece, @selector(supernode)) == scroll)
+            ((void (*)(id, SEL))objc_msgSend)(piece, @selector(removeFromSupernode));
+    }
     ApolloLog(@"[DuoPostContent] handed the body back to the post");
+}
+
+#pragma mark Interactive posts
+
+// With Live Interactive Posts off, Apollo shows Reddit's "not supported on
+// old Reddit" text for an interactive post. The column asks to turn the
+// setting on instead, and takes the user to it. Once it's on, the post's
+// header is rebuilt so it mounts the widget, which then comes over here.
+- (void)updateInteractivePrompt {
+    BOOL prompt = self.interactive && !sDevvitInteractivePosts;
+    if (prompt && !self.interactivePrompt) {
+        [self removeBody];
+        [self installInteractivePrompt];
+        return;
+    }
+    if (prompt || self.bodyScrollNode) return;
+    UIView *shown = self.interactivePrompt;
+    self.interactivePrompt = nil;
+    [self installBody];
+    if (shown) {
+        [self.view bringSubviewToFront:shown];
+        [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.2 animations:^{
+            shown.alpha = 0;
+        } completion:^(__unused BOOL finished) {
+            [shown removeFromSuperview];
+        }];
+        [self rebuildBodyHeader];
+    }
+}
+
+// The header of a post opened with the setting off has no widget host:
+// republishing the post rebuilds it (as voting in a poll does).
+- (void)rebuildBodyHeader {
+    id header = self.bodyHeader;
+    id link = header ? ApolloObjectIvar(header, "link") : nil;
+    id copy = [link respondsToSelector:@selector(copyWithZone:)] ? [link copy] : nil;
+    if (!copy) {
+        ApolloLog(@"[DuoPostContent] no header to rebuild for the interactive post");
+        return;
+    }
+    ApolloLog(@"[DuoPostContent] Live Interactive Posts on: rebuilding the post's header");
+    [NSNotificationCenter.defaultCenter postNotificationName:@"com.christianselig.ModelObjectUpdated" object:link
+                                                    userInfo:@{@"newModel": copy}];
+}
+
+- (void)installInteractivePrompt {
+    UIColor *accent = ApolloThemeAccentColor() ?: self.view.tintColor ?: UIColor.systemBlueColor;
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"hand.tap"]];
+    icon.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithTextStyle:UIFontTextStyleLargeTitle];
+    icon.tintColor = accent;
+    icon.contentMode = UIViewContentModeCenter;
+
+    UILabel *title = [UILabel new];
+    title.text = @"Interactive Post";
+    UIFontDescriptor *titleDescriptor = [[UIFontDescriptor preferredFontDescriptorWithTextStyle:UIFontTextStyleTitle3]
+        fontDescriptorWithSymbolicTraits:UIFontDescriptorTraitBold];
+    title.font = [UIFont fontWithDescriptor:titleDescriptor size:0];
+    title.adjustsFontForContentSizeCategory = YES;
+    title.textColor = ApolloThemeRuntimeColor(ApolloThemeTokenLabel) ?: UIColor.labelColor;
+    title.textAlignment = NSTextAlignmentCenter;
+    title.numberOfLines = 0;
+
+    UILabel *message = [UILabel new];
+    message.text = @"This post is live, like a game, a scoreboard or a bracket. Turn on Live Interactive Posts to use it here.";
+    message.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    message.adjustsFontForContentSizeCategory = YES;
+    message.textColor = ApolloThemeRuntimeColor(ApolloThemeTokenSecondaryLabel) ?: UIColor.secondaryLabelColor;
+    message.textAlignment = NSTextAlignmentCenter;
+    message.numberOfLines = 0;
+
+    UIButton *open = nil;
+    if (@available(iOS 15.0, *)) {
+        UIButtonConfiguration *configuration = [UIButtonConfiguration tintedButtonConfiguration];
+        configuration.title = @"Turn On in Settings";
+        configuration.image = [UIImage systemImageNamed:@"gearshape"];
+        configuration.imagePadding = 6;
+        configuration.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        configuration.baseForegroundColor = accent;
+        configuration.baseBackgroundColor = accent;
+        open = [UIButton buttonWithConfiguration:configuration primaryAction:nil];
+    } else {
+        open = [UIButton buttonWithType:UIButtonTypeSystem];
+        [open setTitle:@"Turn On in Settings" forState:UIControlStateNormal];
+        open.tintColor = accent;
+    }
+    [open addTarget:self action:@selector(openInteractivePostsSetting) forControlEvents:UIControlEventPrimaryActionTriggered];
+    [open.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[icon, title, message, open]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.spacing = 8;
+    [stack setCustomSpacing:12 afterView:icon];
+    [stack setCustomSpacing:20 afterView:message];
+    self.interactivePrompt = [self installCardHolding:stack maxWidth:400];
+    ApolloLog(@"[DuoPostContent] Live Interactive Posts is off; offering it for the interactive post");
+}
+
+- (void)openInteractivePostsSetting {
+    ApolloLog(@"[DuoPostContent] opening Live Interactive Posts in Settings");
+    ApolloSettingsRouteOpenAtRow(@"posts-feeds", @"gen.devvitPosts");
+}
+
+// A card on the page background holding `content`, in the middle of the
+// column, as a text post's card sits.
+- (UIView *)installCardHolding:(UIView *)content maxWidth:(CGFloat)maxWidth {
+    UIView *holder = [[UIView alloc] initWithFrame:self.view.bounds];
+    holder.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    holder.insetsLayoutMarginsFromSafeArea = NO;
+    UIView *card = [UIView new];
+    card.backgroundColor = ApolloThemeCardBackgroundColor() ?: UIColor.secondarySystemGroupedBackgroundColor;
+    card.layer.cornerRadius = 20;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:content];
+    [holder addSubview:card];
+    UILayoutGuide *margins = holder.layoutMarginsGuide;
+    NSLayoutConstraint *preferredWidth = [card.widthAnchor constraintEqualToAnchor:margins.widthAnchor];
+    preferredWidth.priority = UILayoutPriorityDefaultHigh;
+    [NSLayoutConstraint activateConstraints:@[
+        [content.topAnchor constraintEqualToAnchor:card.topAnchor constant:20],
+        [content.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-20],
+        [content.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20],
+        [content.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-20],
+        [card.centerXAnchor constraintEqualToAnchor:margins.centerXAnchor],
+        [card.centerYAnchor constraintEqualToAnchor:margins.centerYAnchor],
+        [card.topAnchor constraintGreaterThanOrEqualToAnchor:margins.topAnchor],
+        [card.widthAnchor constraintLessThanOrEqualToAnchor:margins.widthAnchor],
+        [card.widthAnchor constraintLessThanOrEqualToConstant:maxWidth + 40],
+        preferredWidth,
+    ]];
+    [self.view insertSubview:holder atIndex:0];
+    CGFloat edge = self.view.safeAreaInsets.bottom + 16;
+    holder.layoutMargins = UIEdgeInsetsMake(edge, 16, edge, 16);
+    return holder;
 }
 
 #pragma mark Web
@@ -579,15 +875,13 @@ static NSAttributedString *ApolloDuoPostLinkBarText(NSURL *url, UIFont *font) {
     return text;
 }
 
-// Tap to Load (Settings > Features > iPhone Duo > Link Posts): the post's
-// headline over its preview picture, with the address in a bar along the
-// picture's foot, as a large-thumbnail card shows a link post. A tap anywhere
-// on it loads the page.
+// Tap to Load (Settings > Features > iPhone Duo > Link Posts): on a card, the
+// post's headline over its preview picture, with the address in a bar along
+// the picture's foot, as a large-thumbnail card shows a link post. A tap on
+// the picture or the button loads the page.
 - (void)installLinkPreview {
     id link = self.link;
     UIColor *accent = ApolloThemeAccentColor() ?: self.view.tintColor ?: UIColor.systemBlueColor;
-    UIView *preview = [[UIView alloc] initWithFrame:self.view.bounds];
-    preview.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
     UILabel *headline = [UILabel new];
     NSString *title = ApolloDuoPostObject(link, @selector(title));
@@ -659,8 +953,7 @@ static NSAttributedString *ApolloDuoPostLinkBarText(NSURL *url, UIFont *font) {
     stack.alignment = UIStackViewAlignmentFill;
     stack.spacing = 14;
     [stack setCustomSpacing:18 afterView:card];
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [preview addSubview:stack];
+    UIView *preview = [self installCardHolding:stack maxWidth:560];
     load.translatesAutoresizingMaskIntoConstraints = NO;
 
     // With no picture the card is the link bar alone.
@@ -670,19 +963,9 @@ static NSAttributedString *ApolloDuoPostLinkBarText(NSURL *url, UIFont *font) {
     BOOL hasPicture = pictureURL != nil;
     // Very tall or very wide pictures are cropped, as the card crops them.
     CGFloat ratio = hasPicture ? MIN(MAX(pictureSize.height / pictureSize.width, 0.4), 1.25) : 0;
-    UILayoutGuide *margins = preview.layoutMarginsGuide;
-    preview.layoutMargins = UIEdgeInsetsMake(24, 24, 24, 24);
     NSLayoutConstraint *pictureShape = [picture.heightAnchor constraintEqualToAnchor:picture.widthAnchor multiplier:ratio];
     pictureShape.priority = UILayoutPriorityDefaultHigh;
-    NSLayoutConstraint *preferredWidth = [stack.widthAnchor constraintEqualToAnchor:margins.widthAnchor];
-    preferredWidth.priority = UILayoutPriorityDefaultHigh;
     [NSLayoutConstraint activateConstraints:@[
-        [stack.centerXAnchor constraintEqualToAnchor:margins.centerXAnchor],
-        [stack.centerYAnchor constraintEqualToAnchor:margins.centerYAnchor],
-        [stack.topAnchor constraintGreaterThanOrEqualToAnchor:margins.topAnchor],
-        [stack.widthAnchor constraintLessThanOrEqualToAnchor:margins.widthAnchor],
-        [stack.widthAnchor constraintLessThanOrEqualToConstant:560],
-        preferredWidth,
         [picture.topAnchor constraintEqualToAnchor:card.topAnchor],
         [picture.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
         [picture.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
@@ -707,7 +990,6 @@ static NSAttributedString *ApolloDuoPostLinkBarText(NSURL *url, UIFont *font) {
     card.accessibilityTraits = UIAccessibilityTraitLink;
     card.accessibilityHint = @"Loads the page";
     [card addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(loadLinkPreview)]];
-    [self.view insertSubview:preview atIndex:0];
     self.linkPreview = preview;
 
     if (hasPicture) {
@@ -756,9 +1038,10 @@ static const CGFloat kApolloDuoPostContentBackStrip = 28;
     // swipe off entirely, edge strip included; the column's goes with it.
     if (!self.edgeBack || [NSUserDefaults.standardUserDefaults boolForKey:@"DisableNavigationGestures"]) return NO;
     if ([touch locationInView:self.view].x <= kApolloDuoPostContentBackStrip) return YES;
-    // Anywhere on text too, but not on a live widget, which takes its own drags.
-    BOOL text = self.showsBody && ApolloDuoPostBodyIsText(objc_getAssociatedObject(self.bodyScrollNode, &kApolloDuoPostBodyNodeKey));
-    return (self.showsMedia || self.linkPreview || text) && ![touch.view isKindOfClass:UIControl.class];
+    // Anywhere on a card too, but not on a live widget, which takes its own drags.
+    NSArray *pieces = self.bodyScrollNode ? objc_getAssociatedObject(self.bodyScrollNode, &kApolloDuoPostBodyPiecesKey) : nil;
+    BOOL card = self.linkPreview || self.interactivePrompt || (pieces.count && !ApolloDuoPostPiecesAreWidget(pieces));
+    return (self.showsMedia || card) && ![touch.view isKindOfClass:UIControl.class];
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
@@ -807,18 +1090,24 @@ static const CGFloat kApolloDuoPostContentBackStrip = 28;
 
 @end
 
-void ApolloDuoPostContentOfferBody(id link, id body) {
-    if (!link || !body) return;
-    __weak id weakLink = link, weakBody = body;
+void ApolloDuoPostContentOfferBody(id header, id link, NSArray *pieces) {
+    if (!header || !link || !pieces.count) return;
+    // Weak, as the header's own: the header gets them back from Texture.
+    NSPointerArray *offer = [NSPointerArray weakObjectsPointerArray];
+    [offer addPointer:(__bridge void *)header];
+    for (id piece in pieces) [offer addPointer:(__bridge void *)piece];
+    __weak id weakLink = link;
     dispatch_async(dispatch_get_main_queue(), ^{
-        id strongLink = weakLink, strongBody = weakBody;
-        if (!strongLink || !strongBody) return;
+        id strongLink = weakLink;
+        NSArray *objects = offer.allObjects;
+        if (!strongLink || ![offer pointerAtIndex:0] || objects.count < 2) return;
         NSString *key = ApolloDuoPostKey(strongLink);
         if (!key) return;
-        if (!sApolloDuoPostOfferedBodies) sApolloDuoPostOfferedBodies = [NSMapTable strongToWeakObjectsMapTable];
-        [sApolloDuoPostOfferedBodies setObject:strongBody forKey:key];
+        if (!sApolloDuoPostOfferedBodies) sApolloDuoPostOfferedBodies = [NSMutableDictionary dictionary];
+        sApolloDuoPostOfferedBodies[key] = offer;
+        NSArray *offeredPieces = [objects subarrayWithRange:NSMakeRange(1, objects.count - 1)];
         for (ApolloDuoPostContentViewController *column in sApolloDuoPostBodyColumns.allObjects) {
-            if ([column.postKey isEqualToString:key]) [column adoptBody:strongBody];
+            if ([column.postKey isEqualToString:key]) [column adoptPieces:offeredPieces header:objects.firstObject];
         }
     });
 }

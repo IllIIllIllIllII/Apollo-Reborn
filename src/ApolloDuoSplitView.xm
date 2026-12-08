@@ -3042,7 +3042,15 @@ static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
         if (host.leavingPostContent)
             ApolloLog(@"[DuoPostContent] %@ between two posts with columns", push ? @"push" : @"Back");
     }
-    ApolloDuoFeedRailApplyInsets(host, to, from);
+    // The bar's items for the page arriving take their places at once: set
+    // inside UIKit's transition, the bar's leading inset (the left column's
+    // width beside a post, the rail's beside the feed) slid its buttons and
+    // title across from where the other page had them.
+    [UIView performWithoutAnimation:^{
+        ApolloDuoFeedRailApplyInsets(host, to, from);
+        [feed.navigationBar setNeedsLayout];
+        [feed.navigationBar layoutIfNeeded];
+    }];
     BOOL shown = [host showsFeedRail] && ApolloDuoFeedRailReservesPage(to);
     UIView *content = host.postContent.view;
     BOOL contentOnTop = content && host.postContentPage == to;

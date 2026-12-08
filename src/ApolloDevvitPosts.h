@@ -15,6 +15,9 @@
 
 #import <Foundation/Foundation.h>
 
+// C linkage: the .xm modules define and use these, and plain .m files call them too.
+__BEGIN_DECLS
+
 // Posted when either Devvit toggle changes, so Community Highlights can
 // re-decide which pinned posts the feed owns (see ApolloDevvitFeedOwns*).
 extern NSString *const ApolloDevvitFeedOwnershipChangedNotification;
@@ -57,3 +60,5 @@ BOOL ApolloDevvitLinkShowsWidget(id link);
 // The comments header's widget host node while the live widget stands in for
 // the post's body there, else nil. Post & Thread shows it beside the comments.
 id ApolloDevvitCommentsHeaderWidgetHost(id headerCellNode);
+
+__END_DECLS

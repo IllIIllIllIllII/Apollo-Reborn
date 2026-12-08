@@ -7,10 +7,12 @@ NS_ASSUME_NONNULL_BEGIN
 // the left column beside its comments. Media posts (images, galleries, videos,
 // GIFs) play in Gallery View's own pager, embedded; link posts load their page
 // in Safari's view controller, as Apollo's in-app browser does, or with Link
-// Posts set to Tap to Load show their headline and preview until tapped. Text
-// posts show their text, pictures included, and interactive posts their live
-// widget, both as the comments header draws them; a text post with no text
-// keeps the feed rail beside it.
+// Posts set to Tap to Load show their headline and preview on a card until
+// tapped. Text posts show their text (pictures included) and poll, and
+// crossposts the card of the post they share, on a card, as the comments
+// header draws them. Interactive posts show their live widget, or with Live
+// Interactive Posts off a card offering the setting. A text post with no text
+// or poll keeps the feed rail beside it.
 @interface ApolloDuoPostContentViewController : UIViewController
 /// Whether `link` (an RDKLink) has content for the left column. Cached per link.
 + (BOOL)hasContentForLink:(nullable id)link;
@@ -42,10 +44,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) CGFloat contentTop;
 @end
 
-/// The comments header of `link` (an RDKLink) left `body` (its text or its
-/// interactive widget) out of its layout: the post's column, if one is up,
-/// shows it. Any thread.
-FOUNDATION_EXTERN void ApolloDuoPostContentOfferBody(id _Nullable link, id _Nullable body);
+/// The comments header `header` of `link` (an RDKLink) left `pieces` out of
+/// its layout (its text and poll, its crosspost card, or its interactive
+/// widget): the post's column, if one is up, shows them. Any thread.
+FOUNDATION_EXTERN void ApolloDuoPostContentOfferBody(id _Nullable header, id _Nullable link, NSArray *_Nullable pieces);
 /// Every column showing `link` lets go of its body, so the comments header
 /// takes it back when it next lays out. Main thread.
 FOUNDATION_EXTERN void ApolloDuoPostContentReleaseBody(id _Nullable link);

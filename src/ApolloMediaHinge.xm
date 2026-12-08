@@ -590,18 +590,28 @@ static id ApolloDuoFeedLayoutSpec(id spec, CGFloat availableWidth, ApolloDuoFeed
     CGFloat availableWidth = range.max.width;
     ApolloDuoFeedGeometry *geometry = ApolloDuoCommentsPrepareCell(self, &range);
     id spec = %orig(range);
-    // Post & Thread shows a link post's page, or a text or interactive post's
-    // body, beside its comments; the header keeps its title, details and
-    // actions but leaves out the link card or the body, which it hands to the
-    // column (the live widget stands in for the text when it shows).
+    // Post & Thread shows a link post's page, a text post's text and poll, the
+    // card of the post a crosspost or a link to Reddit shares, or an
+    // interactive post's widget beside its comments. The header keeps its
+    // title, details and actions but leaves the rest out and hands it to the
+    // column, which shows what it needs (a page needs no link card, and the
+    // live widget stands in for the text when it shows).
     if (ApolloDuoPostSplitDropsLinkCard(self)) {
-        id card = ApolloDuoMediaObjectIvar(self, "linkButtonNode");
-        if (card) spec = ApolloDuoSpecLeavingOut(spec, card);
-        id body = ApolloDevvitCommentsHeaderWidgetHost(self) ?: ApolloDuoMediaObjectIvar(self, "bodyNode");
-        if (body) {
-            spec = ApolloDuoSpecLeavingOut(spec, body);
-            ApolloDuoPostContentOfferBody(ApolloDuoMediaObjectIvar(self, "link"), body);
+        NSMutableArray *pieces = [NSMutableArray arrayWithCapacity:4];
+        id widget = ApolloDevvitCommentsHeaderWidgetHost(self);
+        if (widget) {
+            [pieces addObject:widget];
+            id card = ApolloDuoMediaObjectIvar(self, "linkButtonNode");
+            if (card) spec = ApolloDuoSpecLeavingOut(spec, card);
+        } else {
+            static const char *const kPieces[] = {"bodyNode", "pollNode", "crosspostNode", "linkButtonNode"};
+            for (size_t i = 0; i < sizeof(kPieces) / sizeof(kPieces[0]); i++) {
+                id piece = ApolloDuoMediaObjectIvar(self, kPieces[i]);
+                if (piece) [pieces addObject:piece];
+            }
         }
+        for (id piece in pieces) spec = ApolloDuoSpecLeavingOut(spec, piece);
+        ApolloDuoPostContentOfferBody(self, ApolloDuoMediaObjectIvar(self, "link"), pieces);
     }
     return ApolloDuoFeedLayoutSpec(spec, availableWidth, geometry);
 }
