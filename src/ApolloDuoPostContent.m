@@ -27,6 +27,8 @@ typedef NS_ENUM(NSInteger, ApolloDuoPostContentKind) {
 
 // On an RDKLink: its ApolloDuoPostContentKind, worked out once.
 static char kApolloDuoPostContentKindKey;
+// A hold menu's ApolloFeedMediaMenu session, on the menu.
+static char kApolloDuoPostContentMenuSessionKey;
 
 static id ApolloDuoPostObject(id link, SEL selector) {
     return [link respondsToSelector:selector] ? ((id (*)(id, SEL))objc_msgSend)(link, selector) : nil;
@@ -210,8 +212,6 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 @property(nonatomic, strong) UIView *linkPreview;
 @property(nonatomic, strong) ApolloGalleryImageRequest *linkPreviewRequest;
 @property(nonatomic, strong) UIView *edge;
-// The feed's hold menu while it is up (ApolloFeedMediaMenu).
-@property(nonatomic, strong) id menuSession;
 // The feed card's video: its player and item (to hand the place back only to
 // the same clip) and where it was when the post opened.
 @property(nonatomic, weak) AVPlayer *feedPlayer;
@@ -351,16 +351,16 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
                 break;
             }
         }
-        ApolloFeedMediaMenuSessionDidEnd(content.menuSession);
-        content.menuSession = ApolloFeedMediaMenuSession(content.link, (NSUInteger)index, content.feed.items.count > 1,
-                                                         presenter, sourceView, items);
-        return ApolloFeedMediaMenuForSession(content.menuSession);
+        id session = ApolloFeedMediaMenuSession(content.link, (NSUInteger)index, content.feed.items.count > 1,
+                                                presenter, sourceView, items);
+        UIMenu *menu = ApolloFeedMediaMenuForSession(session);
+        // Each menu ends its own session: the next hold can ask for a menu
+        // while this one is still closing.
+        if (menu) objc_setAssociatedObject(menu, &kApolloDuoPostContentMenuSessionKey, session, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return menu;
     };
-    viewer.embeddedMenuDidEnd = ^{
-        ApolloDuoPostContentViewController *content = weakSelf;
-        id session = content.menuSession;
-        content.menuSession = nil;
-        ApolloFeedMediaMenuSessionDidEnd(session);
+    viewer.embeddedMenuDidEnd = ^(UIMenu *menu) {
+        ApolloFeedMediaMenuSessionDidEnd(objc_getAssociatedObject(menu, &kApolloDuoPostContentMenuSessionKey));
     };
     [self addChildViewController:viewer];
     viewer.view.frame = self.view.bounds;

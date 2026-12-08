@@ -56,10 +56,11 @@ NS_ASSUME_NONNULL_BEGIN
 // Embedded: the hold menu for the page on screen when the screen around the
 // viewer has its own (the feed's), in place of Gallery View's; the Share
 // button opens it too, as does a full screen viewer opened from this one.
-// Returning nil keeps Gallery View's. `embeddedMenuDidEnd` runs once that menu
-// closes. Set before the view loads.
+// Returning nil keeps Gallery View's. `embeddedMenuDidEnd` runs with that menu
+// once it closes, which can be after the next hold has asked for another. Set
+// before the view loads.
 @property (nonatomic, copy, nullable) UIMenu *_Nullable (^embeddedMenu)(NSInteger index, UIView *sourceView);
-@property (nonatomic, copy, nullable) dispatch_block_t embeddedMenuDidEnd;
+@property (nonatomic, copy, nullable) void (^embeddedMenuDidEnd)(UIMenu *menu);
 
 // Embedded: whether a rightward drag starting at `point` (in the viewer's
 // view) is the viewer's own (paging back, panning a zoomed picture, the video
