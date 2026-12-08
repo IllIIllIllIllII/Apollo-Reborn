@@ -3245,7 +3245,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     readerMode.visible = linkPosts.visible;
 
     return [ApolloSettingsSection sectionWithTitle:@"Posts"
-                                            footer:@"With Split View on in landscape, Feed & Thread opens posts beside the feed, and Post & Thread opens a post's media or link beside its comments."
+                                            footer:@"With Split View on in landscape, Feed & Thread opens posts beside the feed, and Post & Thread shows the post itself beside its comments."
                                               rows:@[ landscapeLayout, linkPosts, readerMode ]];
 }
 

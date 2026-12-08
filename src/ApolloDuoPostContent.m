@@ -240,6 +240,10 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     return content;
 }
 
+- (BOOL)showsTitle {
+    return self.showsBody && !self.interactive;
+}
+
 - (void)dealloc {
     [_coverRequest cancel];
     [_linkPreviewRequest cancel];
@@ -318,15 +322,24 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
     viewer.embeddedMuteChanged = ^(BOOL muted) {
         if (sUnmuteCommentsVideos == 1) [NSUserDefaults.standardUserDefaults setBool:muted forKey:kApolloDuoPostContentMutedKey];
     };
-    // Holding the media opens the feed's menu for it.
+    // Holding the media, or its Share button, opens the feed's menu for it.
     __weak ApolloDuoPostContentViewController *weakSelf = self;
     viewer.embeddedMenu = ^UIMenu *(NSInteger index, UIView *sourceView) {
         ApolloDuoPostContentViewController *content = weakSelf;
         NSArray<ApolloSaveAllMediaItem *> *items = ApolloDuoPostSaveItems(content.feed.items);
         if (!content || index < 0 || (!content.link && !items)) return nil;
+        // Its sheets come up from the viewer the menu opened in: the column's,
+        // or the one it opened full screen.
+        UIViewController *presenter = content;
+        for (UIResponder *responder = sourceView; responder; responder = responder.nextResponder) {
+            if ([responder isKindOfClass:UIViewController.class]) {
+                presenter = (UIViewController *)responder;
+                break;
+            }
+        }
         ApolloFeedMediaMenuSessionDidEnd(content.menuSession);
         content.menuSession = ApolloFeedMediaMenuSession(content.link, (NSUInteger)index, content.feed.items.count > 1,
-                                                         content, sourceView, items);
+                                                         presenter, sourceView, items);
         return ApolloFeedMediaMenuForSession(content.menuSession);
     };
     viewer.embeddedMenuDidEnd = ^{
@@ -406,14 +419,14 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 #pragma mark Body
 
 // The post's body moves here from the comments header, as Apollo built it:
-// its text (Apollo's own markdown node, so the fonts, text size, spoilers,
-// tables, inline pictures and link taps are the post's) and its poll, or the
-// card of the post a crosspost or a link to Reddit shares, on a card; or an
-// interactive post's live widget, edge to edge. The header leaves them out of
-// its layout meanwhile (ApolloMediaHinge) and offers them here each time it
-// lays out; Texture moves them back into the header once the header includes
-// them again. A body that fits the column sits in its middle; a longer one
-// starts level with the post's title.
+// its title, then its text (Apollo's own markdown node, so the fonts, text
+// size, spoilers, tables, inline pictures and link taps are the post's) and
+// its poll, or the card of the post a crosspost or a link to Reddit shares, on
+// a card; or an interactive post's live widget, edge to edge. The header
+// leaves them out of its layout meanwhile (ApolloMediaHinge) and offers them
+// here each time it lays out; Texture moves them back into the header once the
+// header includes them again. A body that fits the column sits in its middle;
+// a longer one starts level with the comments header beside it.
 
 typedef struct { CGSize min; CGSize max; } ApolloDuoPostSizeRange;
 
@@ -448,6 +461,7 @@ static BOOL ApolloDuoPostPiecesAreWidget(NSArray *pieces) {
     if (pieces.count != 1) return NO;
     id piece = pieces.firstObject;
     return !(ApolloClassMarkdownNode && [piece isKindOfClass:ApolloClassMarkdownNode])
+        && !(ApolloClassPostTitleNode && [piece isKindOfClass:ApolloClassPostTitleNode])
         && !(ApolloClassPollNode && [piece isKindOfClass:ApolloClassPollNode])
         && !(ApolloClassCrosspostNode && [piece isKindOfClass:ApolloClassCrosspostNode])
         && !(ApolloClassLinkButtonNode && [piece isKindOfClass:ApolloClassLinkButtonNode]);

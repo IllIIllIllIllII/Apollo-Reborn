@@ -38,8 +38,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, weak, nullable) id<ApolloGalleryImageViewerDelegate> galleryDelegate;
 // Shown inside another screen (the Duo's post split) instead of presented:
-// no Done button, no swipe to close, no post card and no rotation offer. Set
-// before the view loads.
+// no Done button, no swipe to close, no post card and no rotation offer, but a
+// Full Screen button that opens the pages in a presented viewer, and the mute
+// button in the video bar. Set before the view loads.
 @property (nonatomic) BOOL embedded;
 // Index of the picture currently on screen.
 @property (nonatomic, readonly) NSInteger currentIndex;
@@ -52,8 +53,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)pausePlayback;
 
 // Embedded: the hold menu for the page on screen when the screen around the
-// viewer has its own (the feed's), in place of Gallery View's. Returning nil
-// keeps Gallery View's. `embeddedMenuDidEnd` runs once that menu closes.
+// viewer has its own (the feed's), in place of Gallery View's; the Share
+// button opens it too, as does a full screen viewer opened from this one.
+// Returning nil keeps Gallery View's. `embeddedMenuDidEnd` runs once that menu
+// closes. Set before the view loads.
 @property (nonatomic, copy, nullable) UIMenu *_Nullable (^embeddedMenu)(NSInteger index, UIView *sourceView);
 @property (nonatomic, copy, nullable) dispatch_block_t embeddedMenuDidEnd;
 
@@ -69,7 +72,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setPlaceholderImage:(UIImage *)image forItemAtIndex:(NSInteger)index;
 @property (nonatomic) CMTime initialPlaybackTime;
 // Embedded: whether videos start muted, in place of Gallery View's saved
-// choice. The mute button toggles it for this viewer and reports it.
+// choice. The mute button toggles it for this viewer (and its full screen
+// viewer) and reports it.
 @property (nonatomic, strong, nullable) NSNumber *embeddedVideosMuted;
 @property (nonatomic, copy, nullable) void (^embeddedMuteChanged)(BOOL muted);
 // Where the video on screen is (kCMTimeInvalid without one).

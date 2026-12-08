@@ -80,6 +80,7 @@ Class ApolloClassPollNode;
 Class ApolloClassPollOptionNode;
 Class ApolloClassPollResultNode;
 Class ApolloClassPostInfoNode;
+Class ApolloClassPostTitleNode;
 Class ApolloClassPostsSearchResultsViewController;
 Class ApolloClassPostsViewController;
 Class ApolloClassProfileFeatureCellNode;
@@ -229,6 +230,7 @@ __attribute__((constructor)) static void ApolloClassesResolve(void) {
     ApolloClassPollOptionNode = objc_getClass("_TtC6Apollo14PollOptionNode");
     ApolloClassPollResultNode = objc_getClass("_TtC6Apollo14PollResultNode");
     ApolloClassPostInfoNode = objc_getClass("_TtC6Apollo12PostInfoNode");
+    ApolloClassPostTitleNode = objc_getClass("_TtC6Apollo13PostTitleNode");
     ApolloClassPostsSearchResultsViewController = objc_getClass("_TtC6Apollo32PostsSearchResultsViewController");
     ApolloClassPostsViewController = objc_getClass("_TtC6Apollo19PostsViewController");
     ApolloClassProfileFeatureCellNode = objc_getClass("_TtC6Apollo22ProfileFeatureCellNode");

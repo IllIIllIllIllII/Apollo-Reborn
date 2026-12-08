@@ -590,12 +590,12 @@ static id ApolloDuoFeedLayoutSpec(id spec, CGFloat availableWidth, ApolloDuoFeed
     CGFloat availableWidth = range.max.width;
     ApolloDuoFeedGeometry *geometry = ApolloDuoCommentsPrepareCell(self, &range);
     id spec = %orig(range);
-    // Post & Thread shows a link post's page, a text post's text and poll, the
-    // card of the post a crosspost or a link to Reddit shares, or an
+    // Post & Thread shows a link post's page, a text post's title, text and
+    // poll, a crosspost's title and the card of the post it shares, or an
     // interactive post's widget beside its comments. The header keeps its
-    // title, details and actions but leaves the rest out and hands it to the
-    // column, which shows what it needs (a page needs no link card, and the
-    // live widget stands in for the text when it shows).
+    // details and actions but leaves the rest out and hands it to the column,
+    // which shows what it needs (a page needs no link card, and the live
+    // widget stands in for the text when it shows).
     if (ApolloDuoPostSplitDropsLinkCard(self)) {
         NSMutableArray *pieces = [NSMutableArray arrayWithCapacity:4];
         id widget = ApolloDevvitCommentsHeaderWidgetHost(self);
@@ -604,6 +604,9 @@ static id ApolloDuoFeedLayoutSpec(id spec, CGFloat availableWidth, ApolloDuoFeed
             id card = ApolloDuoMediaObjectIvar(self, "linkButtonNode");
             if (card) spec = ApolloDuoSpecLeavingOut(spec, card);
         } else {
+            // The title leads a text post's or crosspost's card.
+            id title = ApolloDuoPostSplitDropsTitle(self) ? ApolloDuoMediaObjectIvar(self, "titleNode") : nil;
+            if (title) [pieces addObject:title];
             static const char *const kPieces[] = {"bodyNode", "pollNode", "crosspostNode", "linkButtonNode"};
             for (size_t i = 0; i < sizeof(kPieces) / sizeof(kPieces[0]); i++) {
                 id piece = ApolloDuoMediaObjectIvar(self, kPieces[i]);

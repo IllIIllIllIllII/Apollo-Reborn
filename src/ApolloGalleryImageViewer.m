@@ -541,7 +541,7 @@ static UIButton *ApolloGalleryChromeButton(UIImage *symbol, NSString *title, UIV
 #pragma mark - Viewer
 
 @interface ApolloGalleryImageViewer () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout,
-                                        UIGestureRecognizerDelegate>
+                                        UIGestureRecognizerDelegate, ApolloGalleryImageViewerDelegate>
 @property (nonatomic, strong) ApolloGalleryFeed *feed;
 @property (nonatomic, strong) UICollectionView *collectionView;
 @property (nonatomic, strong) UICollectionViewFlowLayout *layout;
@@ -565,6 +565,16 @@ static UIButton *ApolloGalleryChromeButton(UIImage *symbol, NSString *title, UIV
 @property (nonatomic, strong) ApolloGalleryChromePillView *counterPill;
 // Embedded, the position reads like the feed's album badge instead.
 @property (nonatomic, strong, nullable) UILabel *embeddedCounter;
+// Embedded: opens the pages full screen in a viewer of their own, which hands
+// its page, video time and mute back when it closes.
+@property (nonatomic, strong, nullable) UIButton *fullScreenButton;
+@property (nonatomic, strong, nullable) UIView *fullScreenHost;
+// Embedded: the mute control, in the transport bar after the duration.
+@property (nonatomic, strong, nullable) UIButton *barMuteButton;
+// Opened full screen from an embedded viewer: its pages are one post's, which
+// the screen beneath already shows. No details card (its tap would open the
+// post again), and no counter for a lone picture.
+@property (nonatomic) BOOL showsOnePost;
 @property (nonatomic, strong) UIView *infoPanel;
 @property (nonatomic, strong, nullable) UIView *infoPanelMaterial;
 @property (nonatomic, strong) UITapGestureRecognizer *infoTap;
@@ -900,11 +910,24 @@ static UIButton *ApolloGalleryChromeButton(UIImage *symbol, NSString *title, UIV
     // such animation, which is why this felt unlike the rest of the app. The
     // menu itself is rebuilt per page in -apollo_updateChromeContent.
     self.shareButton.showsMenuAsPrimaryAction = YES;
-    // Embedded, holding the picture is the way to its actions, as in the feed.
-    self.shareHost.hidden = self.embedded;
+    self.shareButton.accessibilityLabel = @"Share";
+    if (self.embeddedMenu) {
+        // The screen around the viewer supplies the menu: the button opens
+        // the one holding the media does.
+        self.shareButton.showsMenuAsPrimaryAction = NO;
+        [self.shareButton addTarget:self action:@selector(apollo_shareTapped) forControlEvents:UIControlEventTouchUpInside];
+    }
+    self.shareHost.hidden = self.embedded && !self.embeddedMenu;
     [self.view addSubview:self.shareHost];
 
     if (self.embedded) {
+        self.fullScreenButton = ApolloGalleryChromeButton(ApolloGalleryChromeSymbol(@"arrow.up.left.and.arrow.down.right"),
+                                                          nil, &_fullScreenHost);
+        self.fullScreenButton.accessibilityLabel = @"Full Screen";
+        [self.fullScreenButton addTarget:self action:@selector(apollo_fullScreenTapped)
+                        forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:self.fullScreenHost];
+
         // The feed's album badge (ApolloFeedGalleryCarousel), not a new one.
         UILabel *badge = [[UILabel alloc] initWithFrame:CGRectZero];
         badge.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.62];
@@ -1145,6 +1168,10 @@ static UIInterfaceOrientation ApolloGalleryInterfaceOrientationForDevice(UIDevic
     self.back15Button.accessibilityLabel = @"Back 15 seconds";
     self.forward15Button = transportButton(@"goforward.15", @selector(apollo_forward15Tapped));
     self.forward15Button.accessibilityLabel = @"Forward 15 seconds";
+    if (self.embedded) {
+        self.barMuteButton = transportButton(@"speaker.slash.fill", @selector(apollo_muteTapped));
+        self.barMuteButton.hidden = YES;
+    }
 
     UILabel * (^timeLabel)(NSTextAlignment) = ^UILabel *(NSTextAlignment alignment) {
         UILabel *label = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -1199,12 +1226,12 @@ static UIInterfaceOrientation ApolloGalleryInterfaceOrientationForDevice(UIDevic
         trailing = CGRectGetMinX(self.muteHost.frame);
     }
     if (self.embedded) {
-        // The feed badge's place on a card: 10pt in from the top right corner,
-        // with the mute button beside it.
-        self.embeddedCounter.frame = CGRectMake(bounds.size.width - 58.0, safe.top + 10.0, 48.0, 26.0);
-        CGFloat muteTrailing = self.embeddedCounter.hidden ? bounds.size.width - rightSide
-                                                           : CGRectGetMinX(self.embeddedCounter.frame) - controlGap;
-        if (!self.muteHost.hidden) self.muteHost.frame = CGRectMake(muteTrailing - iconSize, top, iconSize, controlHeight);
+        // Full Screen at the top left; Share at the top right, with the
+        // album's position beside it in the feed badge's style.
+        self.fullScreenHost.frame = CGRectMake(side, top, iconSize, controlHeight);
+        CGFloat badgeTrailing = self.shareHost.hidden ? bounds.size.width - rightSide
+                                                      : CGRectGetMinX(self.shareHost.frame) - controlGap;
+        self.embeddedCounter.frame = CGRectMake(badgeTrailing - 48.0, top + (controlHeight - 26.0) / 2.0, 48.0, 26.0);
     }
     CGFloat counterWidth = 88.0;
     self.counterPill.frame = CGRectMake(trailing - controlGap - counterWidth, top, counterWidth, controlHeight);
@@ -1233,7 +1260,8 @@ static UIInterfaceOrientation ApolloGalleryInterfaceOrientationForDevice(UIDevic
     CGFloat gap = (titleSize.height > 0.0 && subtitleSize.height > 0.0) ? 3.0 : 0.0;
     CGFloat panelHeight = 20.0 + titleSize.height + gap + subtitleSize.height;
     // Embedded beside the post, its title and author are already on screen.
-    BOOL showsInfo = (titleSize.height + subtitleSize.height) > 0.0 && !self.infoPanelHiddenForItem && !self.embedded;
+    BOOL showsInfo = (titleSize.height + subtitleSize.height) > 0.0 && !self.infoPanelHiddenForItem && !self.embedded
+        && !self.showsOnePost;
     self.infoPanel.hidden = !showsInfo;
     self.titleLabel.frame = CGRectMake(12.0, 10.0, titleSize.width, titleSize.height);
     self.subtitleLabel.frame = CGRectMake(12.0, 10.0 + titleSize.height + gap, subtitleSize.width, subtitleSize.height);
@@ -1261,6 +1289,11 @@ static UIInterfaceOrientation ApolloGalleryInterfaceOrientationForDevice(UIDevic
         self.forward15Button.frame = CGRectMake(x, barMidY - buttonSize / 2.0, buttonSize, buttonSize);
 
         CGFloat durationRight = videoBarWidth - edgePadding - 4.0;
+        if (self.barMuteButton && !self.barMuteButton.hidden) {
+            self.barMuteButton.frame = CGRectMake(videoBarWidth - edgePadding - buttonSize, barMidY - buttonSize / 2.0,
+                                                  buttonSize, buttonSize);
+            durationRight = CGRectGetMinX(self.barMuteButton.frame) - buttonGap;
+        }
         self.durationLabel.frame = CGRectMake(durationRight - timeWidth, barMidY - 9.0, timeWidth, 18.0);
         CGFloat sliderLeft = CGRectGetMaxX(self.forward15Button.frame) + 6.0 + timeWidth + 6.0;
         self.currentTimeLabel.frame = CGRectMake(CGRectGetMaxX(self.forward15Button.frame) + 6.0,
@@ -1497,7 +1530,7 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
     }
     // Embedded on one post, the feed's badge shows the position, and a lone
     // picture needs none.
-    self.counterPill.hidden = self.embedded;
+    self.counterPill.hidden = self.embedded || (self.showsOnePost && total < 2);
     self.embeddedCounter.text = [NSString stringWithFormat:@"%ld/%ld", (long)index + 1, (long)total];
     self.embeddedCounter.hidden = total < 2;
 
@@ -1514,7 +1547,7 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
     }
     self.subtitleLabel.text = [parts componentsJoinedByString:@" · "];
     // The actions depend on the current item, so rebuild per page.
-    self.shareButton.menu = [self apollo_buildActionsMenu];
+    if (!self.embeddedMenu) self.shareButton.menu = [self apollo_buildActionsMenu];
 
     [self.view setNeedsLayout];
 }
@@ -1524,6 +1557,7 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
     CGFloat alpha = visible ? 1.0 : 0.0;
     void (^changes)(void) = ^{
         self.doneHost.alpha = alpha;
+        self.fullScreenHost.alpha = alpha;
         self.shareHost.alpha = alpha;
         self.muteHost.alpha = alpha;
         self.counterPill.alpha = alpha;
@@ -1531,6 +1565,7 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
         self.videoBarPill.alpha = alpha;
     };
     self.doneHost.userInteractionEnabled = visible;
+    self.fullScreenHost.userInteractionEnabled = visible;
     self.shareHost.userInteractionEnabled = visible;
     self.muteHost.userInteractionEnabled = visible;
     self.infoPanel.userInteractionEnabled = visible;
@@ -2060,13 +2095,16 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 - (void)apollo_updateMuteButton {
     ApolloGalleryItem *item = [self apollo_currentItem];
     BOOL showsMute = item.playsAsVideo && item.kind == ApolloGalleryMediaKindVideo;
-    self.muteHost.hidden = !showsMute;
+    // Embedded, it sits in the transport bar after the duration.
+    UIButton *button = self.barMuteButton ?: self.muteButton;
+    self.muteHost.hidden = !showsMute || self.barMuteButton;
+    self.barMuteButton.hidden = !showsMute;
     if (showsMute) {
         BOOL muted = [self apollo_videosMuted];
-        [self.muteButton setImage:ApolloGalleryChromeSymbol(muted ? @"speaker.slash.fill" : @"speaker.wave.2.fill")
-                         forState:UIControlStateNormal];
-        self.muteButton.accessibilityLabel = muted ? @"Unmute" : @"Mute";
-        self.muteHost.alpha = self.chromeVisible ? 1.0 : 0.0;
+        [button setImage:ApolloGalleryChromeSymbol(muted ? @"speaker.slash.fill" : @"speaker.wave.2.fill")
+                forState:UIControlStateNormal];
+        button.accessibilityLabel = muted ? @"Unmute" : @"Mute";
+        if (!self.barMuteButton) self.muteHost.alpha = self.chromeVisible ? 1.0 : 0.0;
     }
     [self.view setNeedsLayout];
 }
@@ -2074,16 +2112,20 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 - (void)apollo_muteTapped {
     BOOL muted = ![self apollo_videosMuted];
     if (self.embeddedVideosMuted) {
-        self.embeddedVideosMuted = @(muted);
-        for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
-            if ([cell isMemberOfClass:[ApolloGalleryViewerCell class]])
-                ((ApolloGalleryViewerCell *)cell).mutedOverride = self.embeddedVideosMuted;
-        }
-        if (self.embeddedMuteChanged) self.embeddedMuteChanged(muted);
+        [self apollo_setVideosMutedOverride:muted];
     } else {
         ApolloGalleryViewerSetVideosMuted(muted);
     }
     [self apollo_syncPlayback];
+}
+
+- (void)apollo_setVideosMutedOverride:(BOOL)muted {
+    self.embeddedVideosMuted = @(muted);
+    for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
+        if ([cell isMemberOfClass:[ApolloGalleryViewerCell class]])
+            ((ApolloGalleryViewerCell *)cell).mutedOverride = self.embeddedVideosMuted;
+    }
+    if (self.embeddedMuteChanged) self.embeddedMuteChanged(muted);
 }
 
 - (void)apollo_infoPanelTapped {
@@ -2240,6 +2282,17 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
 }
 
 - (void)apollo_presentActionsFromView:(UIView *)sourceView {
+    [self apollo_presentActionsFromView:sourceView atHold:YES];
+}
+
+// The share button beside the screen's own menu: the same menu, from the button.
+- (void)apollo_shareTapped {
+    [self apollo_presentActionsFromView:self.shareButton atHold:NO];
+}
+
+// `atHold`: from the finger (mediaHoldPoint) with the hold's preview feedback,
+// rather than from the middle of `sourceView`.
+- (void)apollo_presentActionsFromView:(UIView *)sourceView atHold:(BOOL)atHold {
     UIGestureRecognizerState dismissState = self.dismissPan.state;
     if (self.isDismissing || self.mediaMenuSession || self.presentedViewController ||
         dismissState == UIGestureRecognizerStateBegan || dismissState == UIGestureRecognizerStateChanged) return;
@@ -2260,10 +2313,11 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
     // the root lands in UIKit's modal transition container, whose responder
     // chain cannot resolve the viewer as the menu's presentation owner.
     CGPoint point = [self.view convertPoint:self.mediaHoldPoint toView:sourceView];
-    // Embedded, the screen around the viewer may supply the feed's own menu.
-    UIMenu *menu = self.embedded && self.embeddedMenu ? self.embeddedMenu(self.currentIndex, sourceView) : nil;
+    // The screen around the viewer (or the one it opened full screen from)
+    // may supply the feed's own menu.
+    UIMenu *menu = self.embeddedMenu ? self.embeddedMenu(self.currentIndex, sourceView) : nil;
     dispatch_block_t embeddedDidEnd = menu ? self.embeddedMenuDidEnd : nil;
-    BOOL presented = ApolloNativeActionMenuPresentCapturedAtPoint(menu ?: [session menu], sourceView, point, session, ^{
+    dispatch_block_t didEnd = ^{
         typeof(self) strongSelf = weakSelf;
         if (strongSelf.mediaMenuSession == session) {
             strongSelf.mediaMenuSession = nil;
@@ -2271,9 +2325,12 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         }
         [session menuDidEnd];
         if (embeddedDidEnd) embeddedDidEnd();
-    });
+    };
+    BOOL presented = atHold
+        ? ApolloNativeActionMenuPresentCapturedAtPoint(menu ?: [session menu], sourceView, point, session, didEnd)
+        : ApolloNativeActionMenuPresentCaptured(menu ?: [session menu], sourceView, session, didEnd);
     if (presented) {
-        ApolloNativeActionMenuPreviewFeedback(sourceView, point);
+        if (atHold) ApolloNativeActionMenuPreviewFeedback(sourceView, point);
         ApolloLog(@"[Gallery] opened native media menu (page %ld)", (long)self.currentIndex);
     } else {
         self.mediaMenuSession = nil;
@@ -2289,6 +2346,58 @@ shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherG
         if (!control.hidden && control.alpha > 0.01 && CGRectContainsPoint(control.frame, point)) return YES;
     }
     return NO;
+}
+
+#pragma mark Full screen
+
+// Embedded: the same pages in a viewer of their own over the whole screen,
+// from the page on screen and its video's place, with the same mute and menu.
+// Closing it brings this viewer to the page it ended on, and its video on from
+// where that one was.
+- (void)apollo_fullScreenTapped {
+    if (!self.embedded || self.presentedViewController || self.mediaMenuSession) return;
+    ApolloGalleryImageViewer *full = [[ApolloGalleryImageViewer alloc] initWithFeed:self.feed initialIndex:self.currentIndex];
+    full.galleryDelegate = self;
+    full.showsOnePost = YES;
+    full.initialPlaybackTime = self.currentPlaybackTime;
+    full.embeddedMenu = self.embeddedMenu;
+    full.embeddedMenuDidEnd = self.embeddedMenuDidEnd;
+    if (self.embeddedVideosMuted) {
+        full.embeddedVideosMuted = self.embeddedVideosMuted;
+        __weak typeof(self) weakSelf = self;
+        full.embeddedMuteChanged = ^(BOOL muted) { [weakSelf apollo_setVideosMutedOverride:muted]; };
+    }
+    UIImage *shown = [self apollo_currentCell].imageView.image;
+    if (shown) [full setPlaceholderImage:shown forItemAtIndex:self.currentIndex];
+    full.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    [self pausePlayback];
+    ApolloLog(@"[Gallery] embedded viewer opening page %ld full screen", (long)self.currentIndex);
+    [self presentViewController:full animated:YES completion:nil];
+}
+
+- (void)galleryViewer:(ApolloGalleryImageViewer *)viewer willDismissAtIndex:(NSInteger)index {
+    if (index == self.currentIndex || index < 0 || index >= (NSInteger)self.feed.items.count) return;
+    self.currentIndex = index;
+    CGFloat width = MAX(self.collectionView.bounds.size.width, 1.0);
+    [self.collectionView setContentOffset:CGPointMake(width * index, 0.0) animated:NO];
+    [self apollo_updateChromeContent];
+}
+
+- (void)galleryViewerDidDismiss:(ApolloGalleryImageViewer *)viewer {
+    [self.collectionView layoutIfNeeded];
+    CMTime time = viewer.currentIndex == self.currentIndex ? viewer.currentPlaybackTime : kCMTimeInvalid;
+    ApolloGalleryViewerCell *cell = [self apollo_currentCell];
+    if (CMTIME_IS_VALID(time)) {
+        if (cell.player) [cell.player seekToTime:time toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+        else cell.startTime = time;
+    }
+    [self apollo_updateMuteButton];
+    // The screen around this viewer may have taken it away meanwhile (a fold,
+    // a rotation, Back): then its video stays paused.
+    BOOL onScreen = self.viewIfLoaded.window != nil;
+    if (onScreen) [self apollo_syncPlayback];
+    ApolloLog(@"[Gallery] embedded viewer back from full screen on page %ld (%@)", (long)self.currentIndex,
+              onScreen ? @"resumed" : @"off screen, stays paused");
 }
 
 // Original bytes when we still have them (a GIF stays animated), otherwise a

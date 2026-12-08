@@ -8,11 +8,11 @@ NS_ASSUME_NONNULL_BEGIN
 // GIFs) play in Gallery View's own pager, embedded; link posts load their page
 // in Safari's view controller, as Apollo's in-app browser does, or with Link
 // Posts set to Tap to Load show their headline and preview on a card until
-// tapped. Text posts show their text (pictures included) and poll, and
-// crossposts the card of the post they share, on a card, as the comments
-// header draws them. Interactive posts show their live widget, or with Live
-// Interactive Posts off a card offering the setting. A text post with no text
-// or poll keeps the feed rail beside it.
+// tapped. Text posts show their title, text (pictures included) and poll, and
+// crossposts their title and the card of the post they share, on a card, as
+// the comments header draws them. Interactive posts show their live widget,
+// or with Live Interactive Posts off a card offering the setting. A text post
+// with no text or poll keeps the feed rail beside it.
 @interface ApolloDuoPostContentViewController : UIViewController
 /// Whether `link` (an RDKLink) has content for the left column. Cached per link.
 + (BOOL)hasContentForLink:(nullable id)link;
@@ -22,6 +22,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, weak, readonly, nullable) id link;
 /// YES for media, NO for a web page.
 @property(nonatomic, readonly) BOOL showsMedia;
+/// YES when the post's title leads its card here (text posts, polls and
+/// crossposts), so the comments header leaves it out too.
+@property(nonatomic, readonly) BOOL showsTitle;
 /// Set before the column appears, from the feed card the post opened from, so
 /// the column picks up from it: the album page the card was on, the pictures
 /// it shows (by item), and the video it was playing.
@@ -40,7 +43,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// own Back swipe does.
 @property(nonatomic, copy, nullable) void (^edgeBack)(UIPanGestureRecognizer *pan);
 /// Where the comments beside the column start (below the floating buttons),
-/// in the column's coordinates: the post's text starts level with its title.
+/// in the column's coordinates: a long body starts level with them.
 @property(nonatomic) CGFloat contentTop;
 @end
 
