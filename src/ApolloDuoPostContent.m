@@ -189,7 +189,8 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
         if (first.shouldBlurThumbnail) [self installCover:first];
         else [self embedViewer];
     } else if (self.showsBody) {
-        self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
+        // The card color the post's header draws its text on.
+        self.view.backgroundColor = ApolloThemeCardBackgroundColor() ?: UIColor.secondarySystemGroupedBackgroundColor;
         [self installBody];
     } else {
         self.view.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
