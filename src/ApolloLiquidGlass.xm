@@ -2202,6 +2202,22 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
     CGRect contentFrame = [controller contentFrameInView:bar];
     CGRect titleBand = [titleControl convertRect:titleControl.bounds toView:bar];
 
+    // A push or pop in flight. Its end re-checks the title (see the room
+    // choice below); until then the edges are where things will settle.
+    BOOL navigating = transition.isAnimated && transition != controller.completedTransition;
+    if (navigating && controller.roomTransition != transition) {
+        controller.roomTransition = transition;
+        __weak ApolloNavigationTitleGlassController *weakController = controller;
+        BOOL registered = [transition animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+            [weakController scheduleTargetRefresh];
+        }];
+        if (!registered) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)((transition.transitionDuration + 0.05) * NSEC_PER_SEC)),
+                dispatch_get_main_queue(), ^{ [weakController scheduleTargetRefresh]; });
+        }
+    }
+
     // Walk the bar's view tree to find the nearest visible content edges on
     // either side. Liquid Glass pills are _UINavigationBarPlatterView instances
     // — their frame IS the visual capsule edge, so treat them as opaque content
@@ -2267,8 +2283,13 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
     }
     NSArray<UIView *> *managedRoots = ApolloNavigationActionsManagedRoots(bar);
     NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:bar];
+    // Mid-push the incoming leading buttons fade in where they will settle.
+    // Count them from the first frame, or the title fits to an empty edge and
+    // is squeezed once they show. Faded trailing content is still skipped.
+    NSMutableSet<UIView *> *faded = navigating ? [NSMutableSet set] : nil;
     for (NSUInteger index = 0; index < queue.count; index++) {
         UIView *v = queue[index];
+        BOOL parentFaded = [faded containsObject:v];
         for (UIView *child in v.subviews) {
             // Keep fitting independent of the expanded actions. A separate
             // bounded collision offset below moves only titles needing room.
@@ -2277,7 +2298,8 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
             // change. Fitting to them squeezed Subreddits to "S" until a later
             // pass refit it (or never, when no later pass came).
             if (ApolloNavigationActionsViewIsStaleForItem(child, bar.topItem)) continue;
-            if (child.hidden || child.alpha < 0.01) continue;
+            BOOL childFaded = parentFaded || child.alpha < 0.01;
+            if (child.hidden || (childFaded && !navigating)) continue;
             NSString *className = NSStringFromClass(child.class);
             // Exclude both titles and their hosts during navigation.
             if ([className containsString:@"NavigationBarTitleControl"] ||
@@ -2286,6 +2308,7 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
                 [className containsString:@"Snapshot"]) continue;
             if ([titleControl isDescendantOfView:child]) {
                 [queue addObject:child];
+                if (childFaded) [faded addObject:child];
                 continue;
             }
             BOOL isPlatter = [className containsString:@"NavigationBarPlatterView"];
@@ -2297,6 +2320,7 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
                              [child isKindOfClass:[UIVisualEffectView class]];
             if (!isContent) {
                 [queue addObject:child];
+                if (childFaded) [faded addObject:child];
                 continue;
             }
             if (child.bounds.size.width <= 0 || child.bounds.size.height <= 0) continue;
@@ -2310,7 +2334,7 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
             if (CGRectGetMidX(sibInBar) < CGRectGetMidX(titleBounds)) {
                 leftLimit = MAX(leftLimit, CGRectGetMaxX(sibInBar));
             } else {
-                if (!searchActions) rightLimit = MIN(rightLimit, CGRectGetMinX(sibInBar));
+                if (!searchActions && !childFaded) rightLimit = MIN(rightLimit, CGRectGetMinX(sibInBar));
             }
         }
     }
@@ -2396,23 +2420,11 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
     // of clearing them (a Live Activity on the open Duo in portrait), the page
     // collapses its actions into ••• rather than drawing the title over them.
     // Both edges hold in either state, so the choice does not flip back.
-    // Search and transitions keep the last choice: mid-push the incoming
-    // leading buttons are still fading in, and swapping the actions then
-    // throws the title off until the push ends. Decide once it settles.
-    BOOL navigating = transition.isAnimated && transition != controller.completedTransition;
-    if (navigating && controller.roomTransition != transition) {
-        controller.roomTransition = transition;
-        __weak ApolloNavigationTitleGlassController *weakController = controller;
-        BOOL registered = [transition animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
-            [weakController scheduleTargetRefresh];
-        }];
-        if (!registered) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                (int64_t)((transition.transitionDuration + 0.05) * NSEC_PER_SEC)),
-                dispatch_get_main_queue(), ^{ [weakController scheduleTargetRefresh]; });
-        }
-    }
-    CGRect pinnedActions = searching || navigating || !ApolloNavigationTitlePresentationOwnsControl(titleControl)
+    // Search and transitions keep the last choice: swapping the actions
+    // mid-push throws the title off until the push ends, so decide once it
+    // settles. Until then a title with no room sits shortened beside the
+    // expanded actions, not under them.
+    CGRect pinnedActions = searching || !ApolloNavigationTitlePresentationOwnsControl(titleControl)
         ? CGRectNull : ApolloNavigationActionsPinnedFrame(bar);
     if (!CGRectIsNull(pinnedActions) && !CGRectIsEmpty(pinnedActions)) {
         // Center Title Between Buttons fits the title between them instead.
@@ -2421,8 +2433,12 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
             CGRectGetMinY(pinnedActions) < CGRectGetMaxY(titleBand);
         CGFloat left = MAX(leftLimit, CGRectGetMinX(titleBounds));
         CGFloat room = CGRectGetMinX(pinnedActions) - left - 2.0 * (capsulePadding + kEdgePadding);
-        ApolloNavigationActionsSetCollapsedForRoom(bar,
-            beside && MIN(maximumWidth, naturalWidth) > room + 0.5);
+        BOOL noRoom = beside && MIN(maximumWidth, naturalWidth) > room + 0.5;
+        if (!navigating) {
+            ApolloNavigationActionsSetCollapsedForRoom(bar, noRoom);
+        } else if (noRoom && !CGRectIsNull(ApolloNavigationActionsExpandedFrame(bar))) {
+            maximumWidth = MAX(0, room);
+        }
     }
     CGFloat fittedWidth = searching ? maximumWidth : MIN(maximumWidth, naturalWidth);
     CGFloat widthTolerance = 0.5 / MAX(1.0, titleControl.traitCollection.displayScale);
