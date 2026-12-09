@@ -62,6 +62,8 @@ static BOOL ApolloDuoPostContentCandidate(UIViewController *page);
 static BOOL ApolloDuoPostContentInstall(ApolloDuoSplitHost *host, UIViewController *page);
 static void ApolloDuoPostContentUninstall(ApolloDuoSplitHost *host);
 static void ApolloDuoPostContentPark(ApolloDuoSplitHost *host);
+static void ApolloDuoPostContentDropKept(NSArray<UIViewController *> *pages, UIViewController *except);
+static void ApolloDuoPostContentDropAllKept(ApolloDuoSplitHost *host);
 static void ApolloDuoPostContentDropLeaving(ApolloDuoSplitHost *host);
 static void ApolloDuoPostContentArrive(ApolloDuoSplitHost *host, UIViewController *page);
 static void ApolloDuoPostContentCollapseHeader(UIViewController *page, BOOL collapse, BOOL linkCard);
@@ -1102,6 +1104,8 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     // no hidden rail or favorite icon loads. Turning it off gives back every
     // inset and drawer row it held, as folding does.
     if (!sDuoFeedSidebarEnabled) {
+        // Post & Thread's column needs the sidebar's layout: it goes too.
+        if (!self.postsNavigation.transitionCoordinator) [self layoutPostContent:NO];
         if (!self.feedRail) return;
         ApolloDuoFeedRailRelease(self);
         [self.feedRail removeFromSuperview];
@@ -1147,12 +1151,14 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     UINavigationController *feed = self.postsNavigation;
     UIViewController *top = feed.topViewController;
     NSArray<UIViewController *> *stack = feed.viewControllers;
+    // Columns are kept off screen only while Post & Thread can show them
+    // again: out of room (portrait, a short pane), one comes back as it was.
+    BOOL keeps = sDuoFeedSidebarEnabled && ApolloDuoPostsUsesPostAndThread() && self.postContentSplitEnabled;
     if (self.postContent && (!rail || !self.postContentSplitEnabled || ![stack containsObject:self.postContentPage])) {
-        // Out of room (portrait, a short pane) with its post still there:
-        // kept, so it comes back as it was.
-        if (!rail && self.postContentSplitEnabled && [stack containsObject:self.postContentPage]) ApolloDuoPostContentPark(self);
+        if (!rail && keeps && [stack containsObject:self.postContentPage]) ApolloDuoPostContentPark(self);
         else ApolloDuoPostContentUninstall(self);
     }
+    if (!keeps) ApolloDuoPostContentDropAllKept(self);
     if (!self.postContent && rail && self.postContentSplitEnabled && ApolloDuoPostContentCandidate(top)
         && ApolloDuoPostContentInstall(self, top)) {
         self.postContentReserved = YES;
@@ -2836,6 +2842,25 @@ static void ApolloDuoPostContentParkContent(ApolloDuoSplitHost *host, ApolloDuoP
     if (!page) return;
     ApolloDuoPostContentSetKept(page, content);
     ApolloLog(@"[DuoPostContent] kept the column for its post off screen");
+}
+
+// The columns kept for `pages`, but the one for `except`, go with their pages
+// and players.
+static void ApolloDuoPostContentDropKept(NSArray<UIViewController *> *pages, UIViewController *except) {
+    for (UIViewController *page in pages) {
+        ApolloDuoPostContentViewController *kept = page == except ? nil : ApolloDuoPostContentKept(page);
+        if (!kept) continue;
+        ApolloDuoPostContentSetKept(page, nil);
+        ApolloDuoPostContentDetach(kept);
+        ApolloLog(@"[DuoPostContent] dropped a column kept off screen");
+    }
+}
+
+// Every column kept for the split's posts, wherever the layout has put them.
+static void ApolloDuoPostContentDropAllKept(ApolloDuoSplitHost *host) {
+    ApolloDuoPostContentDropKept(host.postsNavigation.viewControllers, nil);
+    UINavigationController *secondary = ApolloDuoSplitStateForNavigation(host.postsNavigation, NO).secondary;
+    if (secondary && secondary != host.postsNavigation) ApolloDuoPostContentDropKept(secondary.viewControllers, nil);
 }
 
 static void ApolloDuoPostContentDropLeaving(ApolloDuoSplitHost *host) {
@@ -7986,13 +8011,7 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
     // its own (kept through a fold or the snapshot iOS takes on the way to the
     // background): dropping it reloads the page the reader comes back to.
     UINavigationController *stack = (UINavigationController *)self;
-    for (UIViewController *page in stack.viewControllers) {
-        ApolloDuoPostContentViewController *kept = page == stack.topViewController ? nil : ApolloDuoPostContentKept(page);
-        if (!kept) continue;
-        ApolloDuoPostContentSetKept(page, nil);
-        ApolloDuoPostContentDetach(kept);
-        ApolloLog(@"[DuoPostContent] memory warning; dropped a covered post's kept column");
-    }
+    ApolloDuoPostContentDropKept(stack.viewControllers, stack.topViewController);
     // The visited profile a Back left is a forward page like Apollo's own.
     if (self == state.feed || self == state.secondary || self == state.outer) ApolloDuoSplitForgetProfileForward(state);
     // So is the Account page the split's own Back left. The kept pictures go
