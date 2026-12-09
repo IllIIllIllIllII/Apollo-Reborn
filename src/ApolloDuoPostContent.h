@@ -40,9 +40,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// doesn't take it): the host drives that page's Back with it, as the Duo's
 /// own Back swipe does.
 @property(nonatomic, copy, nullable) void (^edgeBack)(UIPanGestureRecognizer *pan);
-/// Where the comments beside the column start (below the floating buttons),
-/// in the column's coordinates: a long card starts level with the post's title.
-@property(nonatomic) CGFloat contentTop;
 @end
 
 /// The comments header `header` of `link` (an RDKLink) left `pieces` out of

@@ -2364,8 +2364,6 @@ static void ApolloDuoPostContentPlace(ApolloDuoSplitHost *host, CGFloat width) {
     CGFloat height = CGRectGetHeight((view.superview ?: host.view).bounds);
     view.bounds = CGRectMake(0, 0, width, height);
     view.center = CGPointMake(width / 2, height / 2);
-    UINavigationBar *bar = host.postsNavigation.navigationBar;
-    if (bar.window) host.postContent.contentTop = MAX(0, CGRectGetMaxY([bar convertRect:bar.bounds toView:view]));
 }
 
 // What a page keeps clear on its leading edge: the feed rail beside feed

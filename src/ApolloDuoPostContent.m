@@ -295,7 +295,7 @@ static BOOL ApolloDuoPostContentStartsMuted(void) {
 
 - (void)viewSafeAreaInsetsDidChange {
     [super viewSafeAreaInsetsDidChange];
-    [self applyContentTop];
+    [self applyMargins];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -464,11 +464,10 @@ static Class ApolloDuoPostBodyScrollNodeClass(void) {
 
 static char kApolloDuoPostBodyLinkKey;
 // On the scroll node, for its layout, which may run off the main thread: the
-// pieces it shows (an NSArray), the card behind them, and the space kept
-// clear above and below them.
+// pieces it shows (an NSArray), the card behind them, and the home
+// indicator's space below them.
 static char kApolloDuoPostBodyPiecesKey;
 static char kApolloDuoPostBodyCardKey;
-static char kApolloDuoPostBodyTopKey;
 static char kApolloDuoPostBodyBottomKey;
 // The column's copy of the post's title, above the pieces. Set on the main
 // thread and read by the layout, so atomic.
@@ -548,38 +547,28 @@ void ApolloDuoPostContentDrawNewNode(id node) {
     ((void (*)(id, SEL, NSUInteger))objc_msgSend)(scroll, @selector(setScrollableDirections:),
                                                   UISwipeGestureRecognizerDirectionUp | UISwipeGestureRecognizerDirectionDown);
     // The scroll node lays its content out at least as tall as itself, so a
-    // centered stack fills the column between the margins.
-    id (^spec)(id, ApolloDuoPostSizeRange) = ^id(id node, ApolloDuoPostSizeRange range) {
+    // centered stack fills the column between the margins: a body that fits
+    // sits in the middle, and a longer one starts at the top.
+    id (^spec)(id, ApolloDuoPostSizeRange) = ^id(id node, __unused ApolloDuoPostSizeRange range) {
         NSArray *pieces = objc_getAssociatedObject(node, &kApolloDuoPostBodyPiecesKey);
         if (!pieces.count) return [ApolloClassASStackLayoutSpec new];
-        CGFloat top = [objc_getAssociatedObject(node, &kApolloDuoPostBodyTopKey) doubleValue];
         CGFloat bottom = [objc_getAssociatedObject(node, &kApolloDuoPostBodyBottomKey) doubleValue];
         id backing = objc_getAssociatedObject(node, &kApolloDuoPostBodyCardKey);
         BOOL widget = ApolloDuoPostPiecesAreWidget(pieces);
         id title = widget ? nil : objc_getAssociatedObject(node, &kApolloDuoPostBodyTitleKey);
         NSArray *children = title ? [@[title] arrayByAddingObjectsFromArray:pieces] : pieces;
-        // Built twice, once to measure: a spec is used in one layout only.
-        id (^content)(void) = ^id {
-            if (widget) return pieces.firstObject;
+        id content = pieces.firstObject;
+        if (!widget) {
             id inner = ApolloDuoPostInsetSpec(UIEdgeInsetsMake(20, 20, 20, 20), ApolloDuoPostColumnSpec(children, 16, NO));
             if (backing) {
                 inner = ((id (*)(id, SEL, id, id))objc_msgSend)(ApolloClassASBackgroundLayoutSpec,
                     @selector(backgroundLayoutSpecWithChild:background:), inner, backing);
             }
-            return ApolloDuoPostInsetSpec(UIEdgeInsetsMake(0, 16, 0, 16), inner);
-        };
-        // Even margins, so it sits in the middle of the column; the bottom
-        // one also keeps clear of the home indicator.
-        CGFloat edge = bottom + 16;
-        CGFloat room = range.min.height - 2 * edge;
-        BOOL fits = NO;
-        if (room > 0 && range.max.width > 0 && range.max.width < CGFLOAT_MAX) {
-            ApolloDuoPostSizeRange measure = {{range.max.width, 0}, {range.max.width, CGFLOAT_MAX}};
-            id layout = ((id (*)(id, SEL, ApolloDuoPostSizeRange))objc_msgSend)(content(), @selector(layoutThatFits:), measure);
-            fits = layout && ((CGSize (*)(id, SEL))objc_msgSend)(layout, @selector(size)).height <= room;
+            content = ApolloDuoPostInsetSpec(UIEdgeInsetsMake(0, 16, 0, 16), inner);
         }
-        return ApolloDuoPostInsetSpec(UIEdgeInsetsMake(fits ? edge : top + 16, 0, edge, 0),
-                                      ApolloDuoPostColumnSpec(@[content()], 0, fits));
+        // Even margins; the bottom one also keeps clear of the home indicator.
+        CGFloat edge = bottom + 16;
+        return ApolloDuoPostInsetSpec(UIEdgeInsetsMake(edge, 0, edge, 0), ApolloDuoPostColumnSpec(@[content], 0, YES));
     };
     ((void (*)(id, SEL, id))objc_msgSend)(scroll, @selector(setLayoutSpecBlock:), spec);
     UIView *view = ((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view));
@@ -594,7 +583,7 @@ void ApolloDuoPostContentDrawNewNode(id node) {
     }
     [self.view insertSubview:view atIndex:0];
     self.bodyScrollNode = scroll;
-    [self applyContentTop];
+    [self applyMargins];
     if (!sApolloDuoPostBodyColumns) sApolloDuoPostBodyColumns = [NSHashTable weakObjectsHashTable];
     [sApolloDuoPostBodyColumns addObject:self];
     // The header may have handed its body over before this column loaded.
@@ -616,29 +605,21 @@ void ApolloDuoPostContentDrawNewNode(id node) {
     [sApolloDuoPostBodyColumns removeObject:self];
 }
 
-- (void)setContentTop:(CGFloat)contentTop {
-    if (_contentTop == contentTop) return;
-    _contentTop = contentTop;
-    [self applyContentTop];
-}
-
-// Where a long body starts (level with the post's title) and the space kept
-// below (the home indicator), for the body's layout and the cards'.
-- (void)applyContentTop {
-    CGFloat top = self.contentTop, bottom = self.viewIfLoaded.safeAreaInsets.bottom;
+// The space kept below (the home indicator) and the same above, for the
+// body's layout and the cards'.
+- (void)applyMargins {
+    CGFloat bottom = self.viewIfLoaded.safeAreaInsets.bottom;
     UIEdgeInsets margins = UIEdgeInsetsMake(bottom + 16, 16, bottom + 16, 16);
     self.linkPreview.layoutMargins = margins;
     self.interactivePrompt.layoutMargins = margins;
     id scroll = self.bodyScrollNode;
     if (!scroll) return;
-    NSNumber *oldTop = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyTopKey);
     NSNumber *oldBottom = objc_getAssociatedObject(scroll, &kApolloDuoPostBodyBottomKey);
-    if (oldTop && oldBottom && oldTop.doubleValue == top && oldBottom.doubleValue == bottom) return;
-    objc_setAssociatedObject(scroll, &kApolloDuoPostBodyTopKey, @(top), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (oldBottom && oldBottom.doubleValue == bottom) return;
     objc_setAssociatedObject(scroll, &kApolloDuoPostBodyBottomKey, @(bottom), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIView *view = ((UIView *(*)(id, SEL))objc_msgSend)(scroll, @selector(view));
     if ([view isKindOfClass:UIScrollView.class])
-        ((UIScrollView *)view).verticalScrollIndicatorInsets = UIEdgeInsetsMake(top, 0, bottom, 0);
+        ((UIScrollView *)view).verticalScrollIndicatorInsets = UIEdgeInsetsMake(bottom + 16, 0, bottom, 0);
     ((void (*)(id, SEL))objc_msgSend)(scroll, @selector(setNeedsLayout));
 }
 
