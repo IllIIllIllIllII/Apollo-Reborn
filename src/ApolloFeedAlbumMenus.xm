@@ -466,13 +466,16 @@ static UIMenu *ApolloFeedAlbumMenu(ApolloFeedAlbumMenuContext *context) {
             }
             // Ask the GIF's site whether it still has it before saving. The
             // closed menu's context may be gone by the answer.
-            UIViewController *presenter = live.presenter;
+            __weak UIViewController *weakPresenter = live.presenter;
             NSMutableURLRequest *check = [NSMutableURLRequest requestWithURL:original.URL
                 cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
             check.HTTPMethod = @"HEAD";
             [[NSURLSession.sharedSession dataTaskWithRequest:check completionHandler:^(__unused NSData *data, NSURLResponse *response, NSError *error) {
-                BOOL served = ApolloFeedAlbumServesImage(response, error);
+                NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+                // A site that refuses HEAD may still have the GIF, so keep the original.
+                BOOL served = status == 405 || status == 501 || ApolloFeedAlbumServesImage(response, error);
                 dispatch_async(dispatch_get_main_queue(), ^{
+                    UIViewController *presenter = weakPresenter;
                     if (!presenter.viewIfLoaded.window) return;
                     if (!served) ApolloLog(@"[FeedAlbumMenu] original GIF unavailable; saving Reddit's copy");
                     ApolloSaveAllMediaItem *target = served ? original : [[ApolloSaveAllMediaItem alloc] initWithURL:gifCopy isVideo:NO];
