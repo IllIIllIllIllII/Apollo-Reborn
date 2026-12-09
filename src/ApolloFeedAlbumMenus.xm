@@ -100,9 +100,8 @@ static id ApolloFeedAlbumLinkForCell(id cell) {
     return ApolloObjectIvar(cell, "link");
 }
 
-static ApolloSaveAllMediaItem *ApolloFeedAlbumSingleItem(id link, id richMedia) {
-    // Media belongs to the crosspost's original post; retain the outer link in
-    // the menu context separately for the cell-reuse check at preview commit.
+// Media belongs to a crosspost's original post.
+static id ApolloFeedAlbumMediaLink(id link) {
     NSMutableArray *seen = [NSMutableArray array];
     for (NSUInteger depth = 0; link && depth < 8; depth++) {
         [seen addObject:link];
@@ -110,6 +109,13 @@ static ApolloSaveAllMediaItem *ApolloFeedAlbumSingleItem(id link, id richMedia) 
         if (!parent || [seen indexOfObjectIdenticalTo:parent] != NSNotFound) break;
         link = parent;
     }
+    return link;
+}
+
+static ApolloSaveAllMediaItem *ApolloFeedAlbumSingleItem(id link, id richMedia) {
+    // Keep the outer link in the menu context separately for the cell-reuse
+    // check at preview commit.
+    link = ApolloFeedAlbumMediaLink(link);
     NSURL *URL = ApolloSendObject(link, @selector(URL));
     if (![URL isKindOfClass:NSURL.class]) return nil;
     // Prefer the original animation over the still poster or MP4 rendition
@@ -161,12 +167,14 @@ static ApolloFeedAlbumMenuContext *ApolloFeedAlbumContext(UIContextMenuInteracti
         ![cell isKindOfClass:ApolloClassRichMediaHeaderCellNode]) return nil;
     id link = ApolloFeedAlbumLinkForCell(cell);
     BOOL collection = ApolloSaveAllMediaLinkHasCollection(link);
-    // Feed cells keep Apollo's own single-media menu (Open in Safari,
-    // Download Video...); only the comments header gets the media menu.
-    if (!collection && ![cell isKindOfClass:ApolloClassRichMediaHeaderCellNode]) return nil;
     id rich = ApolloObjectIvar(cell, "richMediaNode");
     ApolloSaveAllMediaItem *single = collection ? nil : ApolloFeedAlbumSingleItem(link, rich);
     if (!collection && !single) return nil;
+    // A feed card keeps Apollo's own menu for a still image, which has the
+    // same actions. A video or GIF gets this one (Copy, Save, Share) in place
+    // of Apollo's Copy Link, Share, Open in Safari and Download Video.
+    BOOL still = single && !single.isVideo && ![single.URL.pathExtension.lowercaseString isEqualToString:@"gif"];
+    if (still && ![cell isKindOfClass:ApolloClassRichMediaHeaderCellNode]) return nil;
     UIViewController *presenter = ApolloSendObject(cell, @selector(closestViewController));
     if (![presenter isKindOfClass:UIViewController.class] || !presenter.viewIfLoaded.window) return nil;
 
@@ -388,8 +396,17 @@ static UIMenu *ApolloFeedAlbumMenu(ApolloFeedAlbumMenuContext *context) {
     ApolloSaveAllMediaItem *item = context.index < context.items.count ? context.items[context.index] : nil;
     BOOL video = item.isVideo;
     BOOL gif = [item.URL.pathExtension.lowercaseString isEqualToString:@"gif"];
+    // A post's own video links to its page (v.redd.it/…), as Apollo's Copy
+    // Link does, not to the silent playback file. A gallery's videos have
+    // only their files.
+    NSURL *videoLink = item.URL;
+    if (video && !context.collection) {
+        NSURL *page = ApolloSendObject(ApolloFeedAlbumMediaLink(context.link), @selector(URL));
+        NSString *scheme = [page isKindOfClass:NSURL.class] ? page.scheme.lowercaseString : nil;
+        if ([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"]) videoLink = page;
+    }
     UIAction *copy = ApolloFeedAlbumAction(video ? @"Copy Link" : (gif ? @"Copy GIF" : @"Copy Image"), @"doc.on.doc", context, ^{
-        if (video) UIPasteboard.generalPasteboard.URL = item.URL;
+        if (video) UIPasteboard.generalPasteboard.URL = videoLink;
         else ApolloFeedAlbumImageData(weakContext, NO);
     });
     UIAction *save = ApolloFeedAlbumAction(video ? @"Save Video" : (gif ? @"Save GIF" : @"Save Image"), @"square.and.arrow.down", context, ^{
@@ -403,7 +420,7 @@ static UIMenu *ApolloFeedAlbumMenu(ApolloFeedAlbumMenuContext *context) {
         if (!video) { ApolloFeedAlbumImageData(weakContext, YES); return; }
         ApolloFeedAlbumMenuContext *live = weakContext;
         if (!live.presenter.viewIfLoaded.window || live.presenter.presentedViewController) return;
-        UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[item.URL] applicationActivities:nil];
+        UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[videoLink] applicationActivities:nil];
         UIView *anchor = live.sourceView.window ? live.sourceView : live.presenter.view;
         sheet.popoverPresentationController.sourceView = anchor;
         sheet.popoverPresentationController.sourceRect = anchor.bounds;
