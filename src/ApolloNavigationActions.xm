@@ -1654,6 +1654,24 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
     return @[owner.inboxCompactItem];
 }
 
+// Every page's actions share one transition identifier, so a push morphs the
+// outgoing actions into the incoming ones, which holds still when both have
+// the same shape. A page collapsed for its title's room gets its own: matched
+// with the previous page's wide pill, its ••• slid out of it across the title.
+// Unmatched, the actions fade in where they settle.
+static void ApolloActionsSetTransitionIdentifier(UIBarButtonItem *item, ApolloNavigationActionsOwner *owner) {
+    if (@available(iOS 26.0, *)) {
+        if (!item || (item.identifier && ![item.identifier hasPrefix:@"ApolloReborn.navigation-actions"])) return;
+        item.identifier = owner.collapsedForRoom && !ApolloActionsHasTrailingTabRail()
+            ? @"ApolloReborn.navigation-actions.room" : @"ApolloReborn.navigation-actions";
+    }
+}
+
+static void ApolloActionsApplyTransitionIdentifier(ApolloNavigationActionsOwner *owner) {
+    for (ApolloNavigationActionsStrip *strip in owner.strips) ApolloActionsSetTransitionIdentifier(strip.barItem, owner);
+    ApolloActionsSetTransitionIdentifier(owner.moreItem, owner);
+}
+
 @implementation ApolloNavigationActionsOwner
 - (BOOL)collapseEnabledByPreference {
     // On Duo, Inbox's added ellipsis is a disclosure, not an Apollo More menu.
@@ -1780,8 +1798,8 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
                                   (44.0 - size.height) / 2.0, size.width, size.height);
         if (@available(iOS 26.0, *)) {
             item.hidesSharedBackground = YES;
-            if (!item.identifier) item.identifier = @"ApolloReborn.navigation-actions";
         }
+        ApolloActionsApplyTransitionIdentifier(self);
         ApolloLog(@"[NavigationActions] Moved rebuilt buttons into the menu-owned strip on %@",
                   NSStringFromClass(self.controller.class));
     }
@@ -1918,9 +1936,7 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
             // Hide the item's default glass, not ancestor views, to avoid double glass.
             if (@available(iOS 26.0, *)) item.hidesSharedBackground = YES;
             // Match native transitions without sharing views between pages.
-            if (@available(iOS 26.0, *)) {
-                if (!item.identifier) item.identifier = @"ApolloReborn.navigation-actions";
-            }
+            ApolloActionsSetTransitionIdentifier(item, self);
             ApolloLog(@"[NavigationActions] Installed native item strip on %@", NSStringFromClass(self.controller.class));
         }
         if (strip) {
@@ -1990,9 +2006,7 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
                 objc_setAssociatedObject(items[i], &kActionsStandardItemKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [self.standardItems addObject:state];
             }
-            if (@available(iOS 26.0, *)) {
-                if (!more.identifier) more.identifier = @"ApolloReborn.navigation-actions";
-            }
+            ApolloActionsSetTransitionIdentifier(more, self);
             if (ApolloActionsHasTrailingTabRail()) {
                 [moreState applyRailStyleToItem:more];
                 for (ApolloNavigationActionsStandardItem *state in self.standardItems) {
@@ -2500,6 +2514,7 @@ void ApolloNavigationActionsSetCollapsedForRoom(UINavigationBar *bar, BOOL colla
     ApolloNavigationActionsOwner *owner = ApolloActionsOwner(bar.topItem, NO);
     if (!owner || owner.collapsedForRoom == collapse) return;
     owner.collapsedForRoom = collapse;
+    ApolloActionsApplyTransitionIdentifier(owner);
     // Remember the choice so the next page of this kind starts with it (see
     // ApolloActionsSeedRoomChoice). A seeded page only writes when it changes.
     UINavigationController *navigation = ApolloActionsNavigation(bar);
@@ -3034,6 +3049,7 @@ static void ApolloActionsSeedRoomChoice(UINavigationController *navigation, UIVi
     ApolloNavigationActionsOwner *owner = ApolloActionsOwner(controller.navigationItem, YES);
     if (owner.collapsedForRoom) return;
     owner.collapsedForRoom = YES;
+    ApolloActionsApplyTransitionIdentifier(owner);
     if (owner.strips.count == 0 && !owner.moreItem) {
         // No items yet: start as a page that collapses by preference does.
         owner.collapsePreference = [owner collapseEnabled];
