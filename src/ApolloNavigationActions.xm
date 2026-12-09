@@ -58,6 +58,8 @@ static char kActionsAccentSubmitKey;
 static char kActionsModeratorListLayoutKey;
 static char kActionsDuoOriginalItemsKey;
 static char kActionsDuoNativeItemsKey;
+// Per navigation controller: page class and bar width -> collapsed for room.
+static char kActionsRoomMemoryKey;
 static char kActionsDuoSourceButtonKey;
 static char kActionsDuoMirroredItemsKey;
 static char kActionsDuoMirroredImageKey;
@@ -2451,10 +2453,25 @@ CGRect ApolloNavigationActionsPinnedFrame(UINavigationBar *bar) {
     return result;
 }
 
+static NSString *ApolloActionsRoomMemoryKey(UIViewController *controller, UINavigationBar *bar) {
+    return [NSString stringWithFormat:@"%@|%.0f", NSStringFromClass(controller.class), CGRectGetWidth(bar.bounds)];
+}
+
 void ApolloNavigationActionsSetCollapsedForRoom(UINavigationBar *bar, BOOL collapse) {
     ApolloNavigationActionsOwner *owner = ApolloActionsOwner(bar.topItem, NO);
     if (!owner || owner.collapsedForRoom == collapse) return;
     owner.collapsedForRoom = collapse;
+    // Remember the choice so the next page of this kind starts with it (see
+    // ApolloActionsSeedRoomChoice). A seeded page only writes when it changes.
+    UINavigationController *navigation = ApolloActionsNavigation(bar);
+    if (navigation && owner.controller) {
+        NSMutableDictionary<NSString *, NSNumber *> *memory = objc_getAssociatedObject(navigation, &kActionsRoomMemoryKey);
+        if (!memory) {
+            memory = [NSMutableDictionary dictionary];
+            objc_setAssociatedObject(navigation, &kActionsRoomMemoryKey, memory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        memory[ApolloActionsRoomMemoryKey(owner.controller, bar)] = @(collapse);
+    }
     // A page that starts expanded scans before its list reaches the window, so
     // scroll would never collapse it. Rescan on the next expansion, as a page
     // that starts collapsed does.
@@ -2967,9 +2984,30 @@ static void ApolloActionsUpdateBarButtonAccents(void) {
 }
 %end
 
+// A page whose kind last had no room for its title in this bar starts
+// collapsed, so its actions are settled before UIKit animates the push. The
+// title only decides after a push, which would otherwise collapse them at its
+// end (a Live Activity on the open Duo in portrait, every comments page).
+static void ApolloActionsSeedRoomChoice(UINavigationController *navigation, UIViewController *controller) {
+    if (!IsLiquidGlass() || !controller) return;
+    NSDictionary<NSString *, NSNumber *> *memory = objc_getAssociatedObject(navigation, &kActionsRoomMemoryKey);
+    if (![memory[ApolloActionsRoomMemoryKey(controller, navigation.navigationBar)] boolValue]) return;
+    ApolloNavigationActionsOwner *owner = ApolloActionsOwner(controller.navigationItem, YES);
+    if (owner.collapsedForRoom) return;
+    owner.collapsedForRoom = YES;
+    if (owner.strips.count == 0 && !owner.moreItem) {
+        // No items yet: start as a page that collapses by preference does.
+        owner.collapsePreference = [owner collapseEnabled];
+        owner.expanded = !owner.collapsePreference;
+    }
+    ApolloLog(@"[NavigationActions] %@ starts collapsed: the last one had no room for its title",
+              NSStringFromClass(controller.class));
+}
+
 %hook UINavigationController
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
     ApolloActionsResetBeforeNavigation(self.topViewController);
+    ApolloActionsSeedRoomChoice(self, controller);
     ApolloActionsPrepare(controller.navigationItem, controller.navigationItem.rightBarButtonItems);
     %orig(controller, animated);
 }

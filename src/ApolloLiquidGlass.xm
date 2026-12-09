@@ -1326,6 +1326,8 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
 @property (nonatomic) CGRect overflowClipRect;
 @property (nonatomic, weak) id<UIViewControllerTransitionCoordinator> pendingTransition;
 @property (nonatomic, weak) id<UIViewControllerTransitionCoordinator> completedTransition;
+// The push whose end re-checks the title's room beside pinned actions.
+@property (nonatomic, weak) id<UIViewControllerTransitionCoordinator> roomTransition;
 // Set by ApolloNavigationTitleGlassRefreshNavigationBar: the next capsule install fades in
 // instead of appearing, because it lands right as an interactive transition settles.
 @property (nonatomic) BOOL fadeNextInstall;
@@ -2394,8 +2396,23 @@ static BOOL ApolloRecenterTitleControl(ApolloNavigationTitleGlassController *con
     // of clearing them (a Live Activity on the open Duo in portrait), the page
     // collapses its actions into ••• rather than drawing the title over them.
     // Both edges hold in either state, so the choice does not flip back.
-    // Search and transitions keep the last choice.
-    CGRect pinnedActions = searching || !ApolloNavigationTitlePresentationOwnsControl(titleControl)
+    // Search and transitions keep the last choice: mid-push the incoming
+    // leading buttons are still fading in, and swapping the actions then
+    // throws the title off until the push ends. Decide once it settles.
+    BOOL navigating = transition.isAnimated && transition != controller.completedTransition;
+    if (navigating && controller.roomTransition != transition) {
+        controller.roomTransition = transition;
+        __weak ApolloNavigationTitleGlassController *weakController = controller;
+        BOOL registered = [transition animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+            [weakController scheduleTargetRefresh];
+        }];
+        if (!registered) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)((transition.transitionDuration + 0.05) * NSEC_PER_SEC)),
+                dispatch_get_main_queue(), ^{ [weakController scheduleTargetRefresh]; });
+        }
+    }
+    CGRect pinnedActions = searching || navigating || !ApolloNavigationTitlePresentationOwnsControl(titleControl)
         ? CGRectNull : ApolloNavigationActionsPinnedFrame(bar);
     if (!CGRectIsNull(pinnedActions) && !CGRectIsEmpty(pinnedActions)) {
         // Center Title Between Buttons fits the title between them instead.
