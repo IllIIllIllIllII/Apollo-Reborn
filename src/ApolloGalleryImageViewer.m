@@ -1825,10 +1825,12 @@ static NSString *ApolloGalleryTimeString(NSTimeInterval seconds) {
             if (self.presentedViewController || self.isDismissing) return;
             // UIKit reports a menu closed only 1-2 s after the tap that closes
             // it. A hold in that time opens the next menu, as a feed card's
-            // does; the closing one still ends its own session.
+            // does; the closing one still ends its own session, but no longer
+            // turns paging back on.
             if (self.mediaMenuSession) {
                 ApolloLog(@"[Gallery] hold began while the last menu closes; opening the next one");
                 self.mediaMenuSession = nil;
+                self.collectionView.scrollEnabled = YES;
             }
             self.mediaHoldPoint = [recognizer locationInView:self.view];
             if (!scrubbable) {
