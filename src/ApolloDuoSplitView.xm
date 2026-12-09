@@ -470,6 +470,7 @@ static void ApolloDuoSetThreadDragOffset(UIView *view, CGFloat offset) {
 // Follows a push or Back on the feed frame by frame (see ApolloDuoFeedTransitionTick).
 @property(nonatomic, strong) CADisplayLink *feedTransitionLink;
 @property(nonatomic, weak) UIViewController *feedTransitionThread;
+- (BOOL)hasLandscapeRoom;
 - (BOOL)usesFeedRail;
 - (BOOL)showsFeedRail;
 - (BOOL)usesPostContent;
@@ -479,9 +480,9 @@ static void ApolloDuoSetThreadDragOffset(UIView *view, CGFloat offset) {
 static void ApolloDuoColumnScrubFinishNow(ApolloDuoSplitHost *host);
 
 // Post & Thread (Settings > Interface > Landscape Layout): the feed never
-// pairs a thread beside it. Posts open full width on the feed's own stack,
-// beside the rail, and with Split View on a post's content stands beside its
-// comments.
+// pairs a thread beside it. Posts open full width on the feed's own stack
+// (beside the rail while the Feed Sidebar is on), and with Split View on a
+// post's content stands beside its comments.
 static BOOL ApolloDuoPostsUsesPostAndThread(void) { return sDuoLandscapeLayout == 1; }
 static BOOL ApolloDuoPostsPairsThreads(ApolloDuoSplitHost *host) {
     return host.postsSplitEnabled && !ApolloDuoPostsUsesPostAndThread();
@@ -809,7 +810,7 @@ static BOOL ApolloDuoPostsPairsThreads(ApolloDuoSplitHost *host) {
     self.splitButton.accessibilityLabel = postContent ? @"Toggle Post and Comments Split" : @"Toggle Feed and Comments Split";
 }
 - (void)toggleSplit {
-    // Beside the sidebar, Split View puts a post's content beside its comments.
+    // In Post & Thread, Split View puts a post's content beside its comments.
     if ([self usesPostContent]) ApolloDuoPostContentToggle(self);
     else if (self.togglePostsSplit) self.togglePostsSplit();
 }
@@ -1021,21 +1022,26 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     if (width <= 0) width = MIN(360, self.view.bounds.size.width - 84 - [self listLeading]);
     return MAX(0, width) + [self listLeading];
 }
-// Landscape, where the feed has room for the rail, while the Feed Sidebar
-// setting is on. Unfolded portrait and a short pane keep the List button.
-- (BOOL)usesFeedRail {
-    if (!sDuoFeedSidebarEnabled || !self.subredditList || ApolloDuoSplitIsShortPane()) return NO;
+// Landscape, with room beside the feed. Unfolded portrait and a short pane
+// keep one column and the List button.
+- (BOOL)hasLandscapeRoom {
+    if (!self.subredditList || ApolloDuoSplitIsShortPane()) return NO;
     CGSize size = self.view.bounds.size;
     return size.width > size.height;
+}
+// The rail takes that room while the Feed Sidebar setting is on.
+- (BOOL)usesFeedRail {
+    return sDuoFeedSidebarEnabled && [self hasLandscapeRoom];
 }
 // Whether the rail shows: in Feed & Thread a thread paired beside the feed
 // takes its place, and the List button comes back.
 - (BOOL)showsFeedRail {
     return [self usesFeedRail] && (ApolloDuoPostsUsesPostAndThread() || !self.postsColumnsPaired);
 }
-// Post & Thread's left column, a post's content beside its comments.
+// Post & Thread's left column, a post's content beside its comments, with or
+// without the sidebar.
 - (BOOL)usesPostContent {
-    return [self usesFeedRail] && ApolloDuoPostsUsesPostAndThread();
+    return ApolloDuoPostsUsesPostAndThread() && [self hasLandscapeRoom];
 }
 - (void)refreshFeedRailSelection {
     if (!self.feedRail) return;
@@ -1104,14 +1110,19 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     // no hidden rail or favorite icon loads. Turning it off gives back every
     // inset and drawer row it held, as folding does.
     if (!sDuoFeedSidebarEnabled) {
-        // Post & Thread's column needs the sidebar's layout: it goes too.
-        if (!self.postsNavigation.transitionCoordinator) [self layoutPostContent:NO];
-        if (!self.feedRail) return;
-        ApolloDuoFeedRailRelease(self);
-        [self.feedRail removeFromSuperview];
-        self.feedRail = nil;
-        [self layoutTrailingBackdrop:NO];
-        ApolloLog(@"[DuoSplit] feed sidebar removed (turned off)");
+        if (self.feedRail) {
+            ApolloDuoFeedRailRelease(self);
+            [self.feedRail removeFromSuperview];
+            self.feedRail = nil;
+            [self layoutTrailingBackdrop:NO];
+            ApolloLog(@"[DuoSplit] feed sidebar removed (turned off)");
+        }
+        // Post & Thread's left column stands without the rail: placed, and
+        // its page's room made, as beside it.
+        if (self.postsNavigation.transitionCoordinator) return;
+        [self layoutPostContent:[self usesPostContent]];
+        if (self.postContentAnimating) return;
+        ApolloDuoFeedRailApplyInsets(self, self.postsNavigation.topViewController, nil);
         return;
     }
     if (!self.feedRail && self.listContainer) [self installFeedRail];
@@ -1153,7 +1164,7 @@ static void ApolloDuoEnableListCloseDrags(UIView *view, BOOL enabled) {
     NSArray<UIViewController *> *stack = feed.viewControllers;
     // Columns are kept off screen only while Post & Thread can show them
     // again: out of room (portrait, a short pane), one comes back as it was.
-    BOOL keeps = sDuoFeedSidebarEnabled && ApolloDuoPostsUsesPostAndThread() && self.postContentSplitEnabled;
+    BOOL keeps = ApolloDuoPostsUsesPostAndThread() && self.postContentSplitEnabled;
     if (self.postContent && (!rail || !self.postContentSplitEnabled || ![stack containsObject:self.postContentPage])) {
         if (!rail && keeps && [stack containsObject:self.postContentPage]) ApolloDuoPostContentPark(self);
         else ApolloDuoPostContentUninstall(self);
@@ -1877,16 +1888,13 @@ CGRect ApolloDuoSplitContentFrame(UIViewController *controller, UIView *coordina
     // trailing rail would shift its media as it joins or leaves the feed.
     BOOL besideRail = [state.host showsFeedRail]
         && (nav == state.feed || (state.host.postsShowingDetail && !state.host.postsColumnsPaired));
-    if (besideRail) {
-        insets.right = state.host.view.safeAreaInsets.right;
-        // The navigation's leading inset follows the page on top (the rail,
-        // or a post's left column); a page under it keeps its own reserve,
-        // also while it is off screen with no safe area of its own.
-        if (nav == state.feed && pageView)
-            insets.left = state.host.view.safeAreaInsets.left + ApolloDuoPostsLeadingReserve(state.host, page);
-    } else {
-        insets.right = 0.0;
-    }
+    insets.right = besideRail ? state.host.view.safeAreaInsets.right : 0.0;
+    // The navigation's leading inset follows the page on top (the rail, or a
+    // post's left column, which also stands without the rail); a page under
+    // it keeps its own reserve, also while it is off screen with no safe area
+    // of its own.
+    if (nav == state.feed && pageView && (besideRail || [state.host usesPostContent]))
+        insets.left = state.host.view.safeAreaInsets.left + ApolloDuoPostsLeadingReserve(state.host, page);
     CGRect content = UIEdgeInsetsInsetRect(view.bounds, insets);
     CGRect column = [coordinateView convertRect:content fromView:view];
     // A drag shifts the pane's contents by its sublayerTransform; measure at rest,
@@ -2375,8 +2383,9 @@ static void ApolloDuoPostContentPlace(ApolloDuoSplitHost *host, CGFloat width) {
 // What a page keeps clear on its leading edge: the feed rail beside feed
 // pages, the left column beside the post it shows, nothing elsewhere.
 static CGFloat ApolloDuoPostsLeadingReserve(ApolloDuoSplitHost *host, UIViewController *page) {
-    if (!page || ![host showsFeedRail]) return 0;
-    if (ApolloDuoFeedRailReservesPage(page)) return ApolloDuoFeedRail.reservedWidth;
+    if (!page) return 0;
+    if (ApolloDuoFeedRailReservesPage(page)) return [host showsFeedRail] ? ApolloDuoFeedRail.reservedWidth : 0;
+    if (![host usesPostContent]) return 0;
     if ((page == host.postContentPage && host.postContent && host.postContentReserved)
         || (page == host.leavingPostContentPage && host.leavingPostContent)) {
         // Half open like a book, the comments start past the hinge.
@@ -3031,7 +3040,8 @@ static void ApolloDuoPostContentSettleLeaving(ApolloDuoSplitHost *host, BOOL can
 // an interactive Back moves both with the finger.
 static void ApolloDuoFeedRailFollowNavigation(ApolloDuoSplitHost *host) {
     UINavigationController *feed = host.postsNavigation;
-    if (!host.feedRail || !feed) return;
+    // Post & Thread's left column follows pushes and Back without the rail too.
+    if (!feed || (!host.feedRail && !host.postContent && ![host usesPostContent])) return;
     // While the split moves its stacks (opening, the Split View toggle, a
     // fold), layout places the rail once they settle. A fold has already
     // given the insets back (ApolloDuoFeedRailRelease); applying them again
