@@ -58,8 +58,6 @@ static char kActionsAccentSubmitKey;
 static char kActionsModeratorListLayoutKey;
 static char kActionsDuoOriginalItemsKey;
 static char kActionsDuoNativeItemsKey;
-// Per navigation controller: page class and bar width -> collapsed for room.
-static char kActionsRoomMemoryKey;
 // Per navigation bar: page class (or any page) and bar width -> the trailing
 // edge its actions settle at.
 static char kActionsSettledEdgeKey;
@@ -370,10 +368,7 @@ static void ApolloActionsApplyChromeToView(UIView *view, BOOL blueDone) {
 @property (nonatomic) BOOL geometryDeferred;
 @property (nonatomic) BOOL needsAnimationSettlement;
 @property (nonatomic) BOOL collapseWhenAnimationEnds;
-// Set while the page's title has no room beside its pinned actions.
-@property (nonatomic) BOOL collapsedForRoom;
 - (BOOL)collapseEnabled;
-- (BOOL)collapseEnabledByPreference;
 - (void)prepareItems:(NSArray<UIBarButtonItem *> *)items;
 - (BOOL)deferGeometryUpdate;
 - (void)adoptRebuiltContentDuringNativeMenu;
@@ -1654,36 +1649,13 @@ static NSArray<UIBarButtonItem *> *ApolloActionsInboxItems(UINavigationItem *ite
     return @[owner.inboxCompactItem];
 }
 
-// Every page's actions share one transition identifier, so a push morphs the
-// outgoing actions into the incoming ones, which holds still when both have
-// the same shape. A page collapsed for its title's room gets its own: matched
-// with the previous page's wide pill, its ••• slid out of it across the title.
-// Unmatched, the actions fade in where they settle.
-static void ApolloActionsSetTransitionIdentifier(UIBarButtonItem *item, ApolloNavigationActionsOwner *owner) {
-    if (@available(iOS 26.0, *)) {
-        if (!item || (item.identifier && ![item.identifier hasPrefix:@"ApolloReborn.navigation-actions"])) return;
-        item.identifier = owner.collapsedForRoom && !ApolloActionsHasTrailingTabRail()
-            ? @"ApolloReborn.navigation-actions.room" : @"ApolloReborn.navigation-actions";
-    }
-}
-
-static void ApolloActionsApplyTransitionIdentifier(ApolloNavigationActionsOwner *owner) {
-    for (ApolloNavigationActionsStrip *strip in owner.strips) ApolloActionsSetTransitionIdentifier(strip.barItem, owner);
-    ApolloActionsSetTransitionIdentifier(owner.moreItem, owner);
-}
-
 @implementation ApolloNavigationActionsOwner
-- (BOOL)collapseEnabledByPreference {
+- (BOOL)collapseEnabled {
     // On Duo, Inbox's added ellipsis is a disclosure, not an Apollo More menu.
     // It must remain toggleable even when other pages keep their actions
     // expanded. Regular phones follow Collapse Navigation Actions, as on main.
     return sCollapseNavigationActions || (ApolloDeviceIsDuo() &&
         [NSStringFromClass(self.controller.class) isEqualToString:@"Apollo.InboxViewController"]);
-}
-- (BOOL)collapseEnabled {
-    // Duo's trailing rail stacks the actions away from the title.
-    BOOL forRoom = self.collapsedForRoom && !ApolloActionsHasTrailingTabRail();
-    return forRoom || [self collapseEnabledByPreference];
 }
 - (instancetype)init {
     self = [super init];
@@ -1798,8 +1770,8 @@ static void ApolloActionsApplyTransitionIdentifier(ApolloNavigationActionsOwner 
                                   (44.0 - size.height) / 2.0, size.width, size.height);
         if (@available(iOS 26.0, *)) {
             item.hidesSharedBackground = YES;
+            if (!item.identifier) item.identifier = @"ApolloReborn.navigation-actions";
         }
-        ApolloActionsApplyTransitionIdentifier(self);
         ApolloLog(@"[NavigationActions] Moved rebuilt buttons into the menu-owned strip on %@",
                   NSStringFromClass(self.controller.class));
     }
@@ -1936,7 +1908,9 @@ static void ApolloActionsApplyTransitionIdentifier(ApolloNavigationActionsOwner 
             // Hide the item's default glass, not ancestor views, to avoid double glass.
             if (@available(iOS 26.0, *)) item.hidesSharedBackground = YES;
             // Match native transitions without sharing views between pages.
-            ApolloActionsSetTransitionIdentifier(item, self);
+            if (@available(iOS 26.0, *)) {
+                if (!item.identifier) item.identifier = @"ApolloReborn.navigation-actions";
+            }
             ApolloLog(@"[NavigationActions] Installed native item strip on %@", NSStringFromClass(self.controller.class));
         }
         if (strip) {
@@ -2006,7 +1980,9 @@ static void ApolloActionsApplyTransitionIdentifier(ApolloNavigationActionsOwner 
                 objc_setAssociatedObject(items[i], &kActionsStandardItemKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 [self.standardItems addObject:state];
             }
-            ApolloActionsSetTransitionIdentifier(more, self);
+            if (@available(iOS 26.0, *)) {
+                if (!more.identifier) more.identifier = @"ApolloReborn.navigation-actions";
+            }
             if (ApolloActionsHasTrailingTabRail()) {
                 [moreState applyRailStyleToItem:more];
                 for (ApolloNavigationActionsStandardItem *state in self.standardItems) {
@@ -2493,47 +2469,8 @@ CGRect ApolloNavigationActionsExpandedFrame(UINavigationBar *bar) {
 
 CGRect ApolloNavigationActionsPinnedFrame(UINavigationBar *bar) {
     ApolloNavigationActionsOwner *owner = ApolloActionsOwner(bar.topItem, NO);
-    if (!owner || [owner collapseEnabledByPreference]) return CGRectNull;
-    CGRect result = CGRectNull;
-    for (ApolloNavigationActionsStrip *strip in owner.strips) {
-        if (![strip isDescendantOfView:bar]) continue;
-        // More is trailing-anchored, so its edge holds when collapsed.
-        CGRect rect = ApolloActionsStripFrame(bar, owner, strip);
-        rect = CGRectMake(CGRectGetMaxX(rect) - strip.expandedWidth,
-            CGRectGetMidY(rect) - 22, strip.expandedWidth, 44);
-        result = CGRectIsNull(result) ? rect : CGRectUnion(result, rect);
-    }
-    return result;
-}
-
-static NSString *ApolloActionsRoomMemoryKey(UIViewController *controller, UINavigationBar *bar) {
-    return [NSString stringWithFormat:@"%@|%.0f", NSStringFromClass(controller.class), CGRectGetWidth(bar.bounds)];
-}
-
-void ApolloNavigationActionsSetCollapsedForRoom(UINavigationBar *bar, BOOL collapse) {
-    ApolloNavigationActionsOwner *owner = ApolloActionsOwner(bar.topItem, NO);
-    if (!owner || owner.collapsedForRoom == collapse) return;
-    owner.collapsedForRoom = collapse;
-    ApolloActionsApplyTransitionIdentifier(owner);
-    // Remember the choice so the next page of this kind starts with it (see
-    // ApolloActionsSeedRoomChoice). A seeded page only writes when it changes.
-    UINavigationController *navigation = ApolloActionsNavigation(bar);
-    if (navigation && owner.controller) {
-        NSMutableDictionary<NSString *, NSNumber *> *memory = objc_getAssociatedObject(navigation, &kActionsRoomMemoryKey);
-        if (!memory) {
-            memory = [NSMutableDictionary dictionary];
-            objc_setAssociatedObject(navigation, &kActionsRoomMemoryKey, memory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        memory[ApolloActionsRoomMemoryKey(owner.controller, bar)] = @(collapse);
-    }
-    // A page that starts expanded scans before its list reaches the window, so
-    // scroll would never collapse it. Rescan on the next expansion, as a page
-    // that starts collapsed does.
-    if (collapse) owner.scrollRegistrationRoot = nil;
-    ApolloLog(@"[NavigationActions] %@ %@ its actions: the title %@ beside them",
-              NSStringFromClass(owner.controller.class), collapse ? @"collapsed" : @"expanded",
-              collapse ? @"has no room" : @"fits again");
-    ApolloNavigationActionsRefresh(bar);
+    if (!owner || [owner collapseEnabled]) return CGRectNull;
+    return ApolloNavigationActionsExpandedFrame(bar);
 }
 
 NSArray<UIView *> *ApolloNavigationActionsManagedRoots(UINavigationBar *bar) {
@@ -3038,31 +2975,9 @@ static void ApolloActionsUpdateBarButtonAccents(void) {
 }
 %end
 
-// A page whose kind last had no room for its title in this bar starts
-// collapsed, so its actions are settled before UIKit animates the push. The
-// title only decides after a push, which would otherwise collapse them at its
-// end (a Live Activity on the open Duo in portrait, every comments page).
-static void ApolloActionsSeedRoomChoice(UINavigationController *navigation, UIViewController *controller) {
-    if (!IsLiquidGlass() || !controller) return;
-    NSDictionary<NSString *, NSNumber *> *memory = objc_getAssociatedObject(navigation, &kActionsRoomMemoryKey);
-    if (![memory[ApolloActionsRoomMemoryKey(controller, navigation.navigationBar)] boolValue]) return;
-    ApolloNavigationActionsOwner *owner = ApolloActionsOwner(controller.navigationItem, YES);
-    if (owner.collapsedForRoom) return;
-    owner.collapsedForRoom = YES;
-    ApolloActionsApplyTransitionIdentifier(owner);
-    if (owner.strips.count == 0 && !owner.moreItem) {
-        // No items yet: start as a page that collapses by preference does.
-        owner.collapsePreference = [owner collapseEnabled];
-        owner.expanded = !owner.collapsePreference;
-    }
-    ApolloLog(@"[NavigationActions] %@ starts collapsed: the last one had no room for its title",
-              NSStringFromClass(controller.class));
-}
-
 %hook UINavigationController
 - (void)pushViewController:(UIViewController *)controller animated:(BOOL)animated {
     ApolloActionsResetBeforeNavigation(self.topViewController);
-    ApolloActionsSeedRoomChoice(self, controller);
     ApolloActionsPrepare(controller.navigationItem, controller.navigationItem.rightBarButtonItems);
     %orig(controller, animated);
 }
