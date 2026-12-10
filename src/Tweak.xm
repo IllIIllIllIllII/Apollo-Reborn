@@ -4392,7 +4392,6 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
                                     UDKeyDuoFeedSidebarContent: @(ApolloDuoFeedSidebarContentFavorites),
                                     UDKeyDuoLandscapeLayout: @0,
                                     UDKeyDuoPostLinksLoadAutomatically: @YES,
-                                    UDKeyDuoCoverTabBar: @NO,
                                     UDKeySubredditSwitcherSheetEnabled: @(ApolloDeviceIsDuo()),
                                     UDKeyIPadPaneLayout: @NO,
                                     UDKeyLiquidGlassEnabled: @YES,
@@ -4747,7 +4746,6 @@ static void ApolloShowRedditRateLimitToast(NSTimeInterval seconds) {
     sDuoFeedSidebarContent = [standardDefaults integerForKey:UDKeyDuoFeedSidebarContent];
     sDuoLandscapeLayout = [standardDefaults integerForKey:UDKeyDuoLandscapeLayout] == 1 ? 1 : 0;
     sDuoPostLinksLoadAutomatically = [standardDefaults boolForKey:UDKeyDuoPostLinksLoadAutomatically];
-    sDuoCoverTabBar = [standardDefaults boolForKey:UDKeyDuoCoverTabBar];
     sSubredditSwitcherSheetEnabled = [standardDefaults boolForKey:UDKeySubredditSwitcherSheetEnabled];
     // Value 1 belonged to the removed side-by-side experiment. Keep Focused
     // feed at 2 so existing selections survive this menu cleanup.

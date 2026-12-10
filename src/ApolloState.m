@@ -94,7 +94,6 @@ NSInteger sDuoFeedSidebarStyle = ApolloDuoFeedSidebarStyleStandard;
 NSInteger sDuoFeedSidebarContent = 0;
 NSInteger sDuoLandscapeLayout = 0;
 BOOL sDuoPostLinksLoadAutomatically = YES;
-BOOL sDuoCoverTabBar = NO;
 BOOL sSubredditSwitcherSheetEnabled = NO;
 BOOL sIPadPaneLayout = NO;     // opt-in (default OFF via registerDefaults, UDKeyIPadPaneLayout); iPad-gated, relaunch to apply
 BOOL sKeepSearchBarInPlace = NO;

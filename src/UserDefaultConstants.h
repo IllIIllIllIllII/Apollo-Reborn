@@ -447,9 +447,6 @@ static NSString *const UDKeyDuoPostContentShare = @"DuoPostContentShare";
 // Post & Thread: YES (default) loads a link post's page in the left column as
 // the post opens; NO shows its headline and preview picture until tapped.
 static NSString *const UDKeyDuoPostLinksLoadAutomatically = @"DuoPostLinksLoadAutomatically";
-// Closed Duo (cover display) tab bar: NO = UIKit's side rail (default), YES =
-// a bottom tab bar; the status bar stays vertical on the side (iOS 27.1+).
-static NSString *const UDKeyDuoCoverTabBar = @"DuoCoverTabBar";
 // Apollo's own Settings > General > Safari > Always Use Reader Mode, which
 // Post & Thread's link column also follows and mirrors on the iPhone Duo page.
 static NSString *const UDKeyAlwaysUseReaderMode = @"AlwaysUseReaderMode";
