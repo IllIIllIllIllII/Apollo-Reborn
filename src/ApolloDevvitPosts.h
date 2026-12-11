@@ -58,7 +58,7 @@ BOOL ApolloDevvitFeedOwnsLink(id link);
 BOOL ApolloDevvitLinkShowsWidget(id link);
 
 // The comments header's widget host node while the live widget stands in for
-// the post's body there, else nil. Post & Thread shows it beside the comments.
+// the post's body there, else nil. Post & Comments shows it beside the comments.
 id ApolloDevvitCommentsHeaderWidgetHost(id headerCellNode);
 
 __END_DECLS

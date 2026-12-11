@@ -3167,10 +3167,10 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
 }
 
 // Features → iPhone Duo → Posts: how Posts lays out on the flat display
-// in landscape, and how Post & Thread opens a link post.
+// in landscape, and how Post & Comments opens a link post.
 - (ApolloSettingsSection *)buildDuoLandscapeSection {
     __weak typeof(self) weakSelf = self;
-    NSArray<NSString *> *layouts = @[ @"Feed & Thread", @"Post & Thread" ];
+    NSArray<NSString *> *layouts = @[ @"Feed & Comments", @"Post & Comments" ];
     ApolloSettingsRow *landscapeLayout =
         [ApolloSettingsRow valueRowWithID:@"duo.landscapeLayout"
                                    title:@"Landscape Layout"
@@ -3215,7 +3215,7 @@ static NSInteger ApolloHeaderStylePickerValue(NSInteger index, BOOL blurAvailabl
     readerMode.visible = linkPosts.visible;
 
     return [ApolloSettingsSection sectionWithTitle:@"Posts"
-                                            footer:@"With Split View on in landscape, Feed & Thread opens posts beside the feed, and Post & Thread shows the post itself beside its comments."
+                                            footer:@"With Split View on in landscape, Feed & Comments opens posts beside the feed, and Post & Comments shows the post itself beside its comments."
                                               rows:@[ landscapeLayout, linkPosts, readerMode ]];
 }
 

@@ -590,7 +590,7 @@ static id ApolloDuoFeedLayoutSpec(id spec, CGFloat availableWidth, ApolloDuoFeed
     CGFloat availableWidth = range.max.width;
     ApolloDuoFeedGeometry *geometry = ApolloDuoCommentsPrepareCell(self, &range);
     id spec = %orig(range);
-    // Post & Thread shows a link post's page, a text post's text, a poll, the
+    // Post & Comments shows a link post's page, a text post's text, a poll, the
     // card of the post a crosspost or a link to Reddit shares, or an
     // interactive post's widget beside its comments. The header keeps its
     // title, details and actions but leaves the rest out and hands it to the
@@ -622,7 +622,7 @@ static id ApolloDuoFeedLayoutSpec(id spec, CGFloat availableWidth, ApolloDuoFeed
 }
 %end
 
-// A poll option Apollo rebuilt in the Post & Thread column draws as soon as it
+// A poll option Apollo rebuilt in the Post & Comments column draws as soon as it
 // has laid out (ApolloDuoPostContentDrawNewNode).
 %hook _TtC6Apollo14PollOptionNode
 - (void)layoutDidFinish {

@@ -16,7 +16,7 @@ UIViewController *ApolloDuoSplitThreadBesideFeed(UIViewController *feedPage);
 BOOL ApolloDuoSplitThreadBesideFeedLayer(UIViewController *page, CALayer *layer);
 BOOL ApolloDuoSplitIsUnfolded(void);
 BOOL ApolloDuoRequiresSubredditEnhancements(void);
-/// Post & Thread: the comments row a post's left column shows instead (its
+/// Post & Comments: the comments row a post's left column shows instead (its
 /// media row), folded to nothing, and its cell hidden while it is.
 BOOL ApolloDuoPostSplitHidesRow(UITableView *table, NSIndexPath *path);
 void ApolloDuoPostSplitDisplayCell(UITableView *table, UITableViewCell *cell, NSIndexPath *path);

@@ -3,7 +3,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Post & Thread (Duo, flat, landscape, Split View on): what a post shows in
+// Post & Comments (Duo, flat, landscape, Split View on): what a post shows in
 // the left column beside its comments. Media posts (images, galleries, videos,
 // GIFs) play in Gallery View's own pager, embedded; link posts load their page
 // in Safari's view controller, as Apollo's in-app browser does, or with Link
