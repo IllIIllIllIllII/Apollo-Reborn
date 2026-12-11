@@ -5,7 +5,6 @@
 #import "ApolloCommon.h"
 #import "ApolloSpelling.h"
 #import "ApolloState.h"
-#import "ApolloThemeRuntime.h"
 #import "UserDefaultConstants.h"
 #import "settings/ApolloSetupPreset.h"
 
@@ -164,6 +163,8 @@ static const CGFloat kApolloNewSettingsDotSize = 8.0;
     host.isAccessibilityElement = NO;
     host.dot = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, kApolloNewSettingsDotSize, kApolloNewSettingsDotSize)];
     host.dot.layer.cornerRadius = kApolloNewSettingsDotSize / 2.0;
+    // iOS's own blue, like the system's new-item dots, whatever the theme.
+    host.dot.backgroundColor = UIColor.systemBlueColor;
     [host addSubview:host.dot];
     [cell addSubview:host];
     return host;
@@ -343,7 +344,6 @@ void ApolloNewSettingsDecorateCell(UITableView *table, UITableViewCell *cell, NS
     [cell bringSubviewToFront:dot];
     dot.titleLabel = titleLabel;
     [dot setNeedsLayout];
-    dot.dot.backgroundColor = ApolloThemeAccentColor() ?: cell.tintColor;
     // A reused cell may still be fading out its previous row's dot.
     [dot.layer removeAllAnimations];
     dot.alpha = 1.0;
