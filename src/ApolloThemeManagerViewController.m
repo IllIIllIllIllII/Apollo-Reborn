@@ -2100,7 +2100,14 @@ static UILabel *PreviewLabel(NSString *text, UIFontTextStyle style, UIFontWeight
     rule.backgroundColor = separator;
     [rule.heightAnchor constraintEqualToConstant:1.0 / UIScreen.mainScreen.scale].active = YES;
 
-    UILabel *author = PreviewLabel(@"Winter121921 · 2h", UIFontTextStyleFootnote, UIFontWeightSemibold, accent, font);
+    // Comment usernames draw in the text color, with the age in secondary text.
+    UILabel *author = PreviewLabel(@"Winter121921", UIFontTextStyleFootnote, UIFontWeightMedium, label, font);
+    NSMutableAttributedString *byline = [author.attributedText mutableCopy];
+    [byline appendAttributedString:[[NSAttributedString alloc] initWithString:@" · 2h" attributes:@{
+        NSFontAttributeName: ApolloThemeFontApply(font, [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]),
+        NSForegroundColorAttributeName: secondary,
+    }]];
+    author.attributedText = byline;
     UILabel *reply = PreviewLabel(@"Comments read like this, with links in the accent color.",
                                   UIFontTextStyleSubheadline, UIFontWeightRegular, label, font);
 

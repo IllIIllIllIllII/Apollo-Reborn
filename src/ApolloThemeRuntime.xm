@@ -1765,10 +1765,24 @@ static void PostThemeNotifications(void) {
     [nc postNotificationName:@"com.christianselig.CommentsColorThemeChanged" object:nil];
 }
 
-// Legacy fallback: flip each window's override style for one runloop turn to
-// drive a full trait-change cascade (re-resolves cached dynamic colours).
+// Flip each window's override style to drive a full trait-change cascade
+// (re-resolves cached dynamic colors). On iOS 17+ the flip and the restore
+// both apply in this turn, so no frame is drawn in the opposite style; before
+// that the restore waits a turn, and the screen flashes the other style.
 static void LegacyFlipRepaint(void) {
     NSArray<UIWindow *> *windows = ApolloAllWindows();
+    if (@available(iOS 17.0, *)) {
+        for (UIWindow *w in windows) {
+            UIUserInterfaceStyle saved = w.overrideUserInterfaceStyle;
+            UIUserInterfaceStyle eff = w.traitCollection.userInterfaceStyle;
+            w.overrideUserInterfaceStyle = (eff == UIUserInterfaceStyleDark)
+                ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+            [w updateTraitsIfNeeded];
+            w.overrideUserInterfaceStyle = saved;
+            [w updateTraitsIfNeeded];
+        }
+        return;
+    }
     NSMutableArray<NSNumber *> *saved = [NSMutableArray array];
     for (UIWindow *w in windows) {
         [saved addObject:@(w.overrideUserInterfaceStyle)];
