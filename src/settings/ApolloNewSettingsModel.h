@@ -32,8 +32,8 @@ typedef NS_ENUM(NSInteger, ApolloNewSettingsRowMark) {
 __BEGIN_DECLS
 
 // How the row titled row on the screen titled screen is marked. Titles compare
-// trimmed and case-insensitively, without inline images (U+FFFC). A row that is both a new setting and on the
-// way to another is marked as the setting.
+// trimmed and case-insensitively, without inline images (U+FFFC). A row that is
+// both a new setting and on the way to another is marked as the setting.
 ApolloNewSettingsRowMark ApolloNewSettingsMarkForRow(NSArray<ApolloNewSetting *> *settings,
                                                      NSSet<NSString *> *seen,
                                                      NSString *screen, NSString *row);

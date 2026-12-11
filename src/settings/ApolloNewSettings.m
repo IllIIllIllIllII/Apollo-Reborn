@@ -79,6 +79,14 @@ static BOOL ApolloNewSettingsAnyUnseen(void) {
     return sApolloNewSettingsHasUnseen;
 }
 
+// On the next main-queue turn: the caller may have changed its rows without
+// telling its table yet, and visibleCells would then build cells for the new rows.
+static void ApolloNewSettingsRedrawSoon(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:kApolloNewSettingsDidChange object:nil];
+    });
+}
+
 static void ApolloNewSettingsMarkSeen(NSString *screen, NSString *row) {
     if (!sApolloNewSettingsSeen) sApolloNewSettingsSeen = [NSMutableSet set];
     NSArray<NSString *> *identifiers = ApolloNewSettingsIdentifiersAtRow(ApolloNewSettingsAll(), sApolloNewSettingsSeen, screen, row);
@@ -91,7 +99,7 @@ static void ApolloNewSettingsMarkSeen(NSString *screen, NSString *row) {
     [NSUserDefaults.standardUserDefaults setObject:stored forKey:UDKeyNewSettingsSeen];
     sApolloNewSettingsUnseenCounted = NO;
     ApolloLog(@"[NewSettings] seen: %@", [identifiers componentsJoinedByString:@", "]);
-    [NSNotificationCenter.defaultCenter postNotificationName:kApolloNewSettingsDidChange object:nil];
+    ApolloNewSettingsRedrawSoon();
 }
 
 #pragma mark - Rows
@@ -368,7 +376,7 @@ void ApolloNewSettingsDecorateCell(UITableView *table, UITableViewCell *cell, NS
 void ApolloNewSettingsRowsShownChanged(void) {
     sApolloNewSettingsUnseenCounted = NO;
     if (ApolloNewSettingsAll().count == 0) return;
-    [NSNotificationCenter.defaultCenter postNotificationName:kApolloNewSettingsDidChange object:nil];
+    ApolloNewSettingsRedrawSoon();
 }
 
 void ApolloNewSettingsRowSelected(UITableViewCell *cell, NSString *screen) {
