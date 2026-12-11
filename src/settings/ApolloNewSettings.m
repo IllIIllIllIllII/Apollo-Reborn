@@ -1,7 +1,9 @@
 #import "settings/ApolloNewSettings.h"
 
+#import <objc/message.h>
 #import <objc/runtime.h>
 
+#import "ApolloClasses.h"
 #import "ApolloCommon.h"
 #import "ApolloSpelling.h"
 #import "ApolloState.h"
@@ -143,7 +145,52 @@ static UISwitch *ApolloNewSettingsSwitchInView(UIView *view, NSUInteger depth) {
 
 #pragma mark - Dot
 
+// The Home Screen's new-app dot (SpringBoard's SBIconRecentlyUpdatedLabelAccessoryView,
+// read from the iOS 27.2 simulator): a white circle.fill drawn in an 8 pt box,
+// 7 pt across, through a vibrant color matrix, so its blue follows what's
+// behind it the way the Home Screen's does.
 static const CGFloat kApolloNewSettingsDotSize = 8.0;
+
+typedef struct {
+    float m[20];
+} ApolloNewSettingsColorMatrix;
+
+static const ApolloNewSettingsColorMatrix kApolloNewSettingsDotMatrix = {{
+    -0.0571837f, -0.1122640f, -0.0218025f, 0.0f, 0.4486970f,
+    -0.0597066f, -0.1172170f, -0.0227644f, 0.0f, 0.8854560f,
+    -0.0672750f, -0.1320750f, -0.0256500f, 0.0f, 1.2715700f,
+    -0.0897000f, -0.1761000f, -0.0342000f, 1.0f, 0.2800000f,
+}};
+
+static UIImage *ApolloNewSettingsDotImage(void) {
+    static UIImage *image;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        UIImage *symbol = [UIImage systemImageNamed:@"circle.fill"];
+        CGRect box = CGRectMake(0.0, 0.0, kApolloNewSettingsDotSize, kApolloNewSettingsDotSize);
+        image = [[[UIGraphicsImageRenderer alloc] initWithSize:box.size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [symbol drawInRect:box];
+        }];
+        image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    });
+    return image;
+}
+
+// Nil when the private filter is missing; the dot is then plain system blue.
+static id ApolloNewSettingsDotFilter(void) {
+    Class filterClass = ApolloClassCAFilter;
+    SEL matrixSelector = @selector(valueWithCAColorMatrix:);
+    if (!filterClass || ![filterClass respondsToSelector:@selector(filterWithType:)] ||
+        ![NSValue respondsToSelector:matrixSelector]) {
+        return nil;
+    }
+    id filter = ((id (*)(id, SEL, id))objc_msgSend)(filterClass, @selector(filterWithType:), @"vibrantColorMatrix");
+    NSValue *matrix = ((NSValue *(*)(id, SEL, ApolloNewSettingsColorMatrix))objc_msgSend)(NSValue.class, matrixSelector,
+                                                                                         kApolloNewSettingsDotMatrix);
+    if (!filter || !matrix) return nil;
+    [filter setValue:matrix forKey:@"inputColorMatrix"];
+    return filter;
+}
 
 // Fills the cell and places the dot when the cell lays out, after the cell has
 // placed its labels: centered in the margin before the row's icon or title,
@@ -161,11 +208,19 @@ static const CGFloat kApolloNewSettingsDotSize = 8.0;
     host.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     host.userInteractionEnabled = NO;
     host.isAccessibilityElement = NO;
-    host.dot = [[UIView alloc] initWithFrame:CGRectMake(0.0, 0.0, kApolloNewSettingsDotSize, kApolloNewSettingsDotSize)];
-    host.dot.layer.cornerRadius = kApolloNewSettingsDotSize / 2.0;
-    // iOS's own blue, like the system's new-item dots, whatever the theme.
-    host.dot.backgroundColor = UIColor.systemBlueColor;
-    [host addSubview:host.dot];
+    UIImageView *dot = [[UIImageView alloc] initWithImage:ApolloNewSettingsDotImage()];
+    id filter = ApolloNewSettingsDotFilter();
+    SEL groupBlending = @selector(setAllowsGroupBlending:);
+    if (filter && [host.layer respondsToSelector:groupBlending]) {
+        // The filter reads what's behind the dot only outside a blending group.
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(host.layer, groupBlending, NO);
+        dot.tintColor = UIColor.whiteColor;
+        dot.layer.filters = @[ filter ];
+    } else {
+        dot.tintColor = UIColor.systemBlueColor;
+    }
+    host.dot = dot;
+    [host addSubview:dot];
     [cell addSubview:host];
     return host;
 }
