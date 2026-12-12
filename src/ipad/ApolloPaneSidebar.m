@@ -14,13 +14,14 @@
 #import "../ApolloSubredditCustomIconCache.h"
 #import "../ApolloUserProfileCache.h"
 #import "../ApolloUnreadBadges.h"
+#import "../ApolloHolidayTabIcons.h"
 
 static char kNavigationPresentation;
 static char kSidebarDestinations;
 static char kApplyingSidebarBadge;
 // UIKit's UITab models are a presentation of Apollo's original tab items.
 // Weak keys and values avoid retaining a disconnected scene through its tabs.
-static NSMapTable<UITabBarItem *, UITab *> *sSidebarBadgeTabs;
+static NSMapTable<UITabBarItem *, UITab *> *sSidebarItemTabs;
 static char kPendingSceneLink;
 static NSString *const kPaneLinkActivity = @"app.apolloreborn.pane.open-link";
 
@@ -31,7 +32,7 @@ void ApolloPaneSidebarTabBadgeDidChange(UITabBarItem *item) {
         return;
     }
     if (@available(iOS 18.0, *)) {
-        UITab *tab = [sSidebarBadgeTabs objectForKey:item];
+        UITab *tab = [sSidebarItemTabs objectForKey:item];
         if (!tab || [objc_getAssociatedObject(item, &kApplyingSidebarBadge) boolValue]) return;
         // Read AFTER Apollo/Chat's existing setter hooks finish. That preserves
         // their combined unread count, threshold labels and clear-on-read logic.
@@ -43,6 +44,22 @@ void ApolloPaneSidebarTabBadgeDidChange(UITabBarItem *item) {
         objc_setAssociatedObject(item, &kApplyingSidebarBadge, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         tab.badgeValue = value;
         objc_setAssociatedObject(item, &kApplyingSidebarBadge, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+// The rows copy their item's image when they're built; Holiday Tab Icons
+// replaces it afterwards.
+void ApolloPaneSidebarSetTabImage(UITabBarItem *item, UIImage *image) {
+    if (@available(iOS 18.0, *)) {
+        UITab *tab = [sSidebarItemTabs objectForKey:item];
+        if (!tab || tab.image == image) return;
+        tab.image = image;
+        // Posts is a group; its Posts row shows the same icon.
+        if ([tab isKindOfClass:UITabGroup.class]) {
+            for (UITab *child in ((UITabGroup *)tab).children) {
+                if ([child.identifier isEqualToString:@"ApolloPane.posts"]) child.image = image;
+            }
+        }
     }
 }
 
@@ -616,9 +633,9 @@ static void ApolloPaneInstallSidebarDestinations(UITabBarController *tabs) {
         roots[0] = state.postsGroup;
         state.rootControllers = controllers;
         state.rootTabs = roots;
-        if (!sSidebarBadgeTabs) sSidebarBadgeTabs = [NSMapTable weakToWeakObjectsMapTable];
+        if (!sSidebarItemTabs) sSidebarItemTabs = [NSMapTable weakToWeakObjectsMapTable];
         for (NSUInteger i = 0; i < items.count; i++) {
-            [sSidebarBadgeTabs setObject:roots[i] forKey:items[i]];
+            [sSidebarItemTabs setObject:roots[i] forKey:items[i]];
             ApolloPaneSidebarTabBadgeDidChange(items[i]);
         }
         objc_setAssociatedObject(tabs, &kSidebarDestinations, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -627,6 +644,7 @@ static void ApolloPaneInstallSidebarDestinations(UITabBarController *tabs) {
         NSUInteger selectedIndex = [controllers indexOfObjectIdenticalTo:selected];
         tabs.selectedTab = selectedIndex == 0 ? state.posts : roots[MIN(selectedIndex, roots.count - 1)];
         ApolloLog(@"[PaneSidebar] installed native Posts and Subreddits destinations");
+        ApolloHolidayTabIconsApplyToTabBarController(tabs);
     }
 }
 

@@ -23,6 +23,10 @@ UIImage *_Nullable ApolloHolidayTabIconsGlassImageForItem(UITabBarItem *_Nullabl
 // YES for an image this module drew.
 BOOL ApolloHolidayTabIconsImageIsOurs(UIImage *_Nullable image);
 
+// Puts the icons on a tab bar controller whose tabs were just rebuilt (the
+// iPad Layout sidebar).
+void ApolloHolidayTabIconsApplyToTabBarController(UITabBarController *_Nullable tabs);
+
 #ifdef __cplusplus
 }
 #endif

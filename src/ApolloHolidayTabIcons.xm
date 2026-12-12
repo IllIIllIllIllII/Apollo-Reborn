@@ -14,6 +14,8 @@
 //     shows the full icon. iOS 26 grays unselected icons (its "monochromatic
 //     treatment"); the profile picture icon's clamp in ApolloUserAvatars.xm
 //     keeps that off these icons too.
+//   - iPad Layout: the sidebar's rows show the icons too (its top tabs are
+//     text only).
 //   - The profile picture tab icon wins over the snowman.
 
 #import "ApolloHolidayTabIcons.h"
@@ -24,6 +26,7 @@
 #import "ApolloDuoRail.h"
 #import "ApolloState.h"
 #import "UserDefaultConstants.h"
+#import "ipad/ApolloPaneSidebar.h"
 
 #define HolidayTabIconsLog(fmt, ...) ApolloLog(@"[HolidayTabIcons] " fmt, ##__VA_ARGS__)
 
@@ -39,6 +42,9 @@ typedef NS_ENUM(NSInteger, ApolloHolidayTab) {
 
 // The profile picture icon's size.
 static const CGFloat kApolloHolidayTabIconSide = 30.0;
+// Apollo's tab assets. The iPad sidebar sizes its rows to the image, so a
+// bigger one makes them taller than the Subreddits row.
+static const CGFloat kApolloHolidaySidebarIconSide = 26.0;
 static const CGFloat kApolloHolidayTabIconFadedAlpha = 0.5;
 
 static char kApolloHolidayTabKey;                 // the tab index of an item this module manages
@@ -189,8 +195,7 @@ static void ApolloHolidayDrawGear(UIColor *outline) {
     ApolloHolidayPaint(ApolloHolidayCircle(center.x, center.y, 4), UIColor.whiteColor, outline, 1.5);
 }
 
-static UIImage *ApolloHolidayRender(ApolloHolidayTab tab, UIColor *outline, BOOL faded) {
-    const CGFloat side = kApolloHolidayTabIconSide;
+static UIImage *ApolloHolidayRender(ApolloHolidayTab tab, UIColor *outline, BOOL faded, CGFloat side) {
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
     format.opaque = NO;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:format];
@@ -220,14 +225,14 @@ static UIImage *ApolloHolidayRender(ApolloHolidayTab tab, UIColor *outline, BOOL
 // UIUserInterfaceStyleUnspecified it is one image holding both variants, which
 // the Liquid Glass bar resolves itself; the classic bar shows whatever variant
 // it is handed, so it gets the one for its current appearance.
-static UIImage *ApolloHolidayIcon(ApolloHolidayTab tab, BOOL faded, UIUserInterfaceStyle style) {
+static UIImage *ApolloHolidayIconOfSide(ApolloHolidayTab tab, BOOL faded, UIUserInterfaceStyle style, CGFloat side) {
     static NSMutableDictionary<NSNumber *, NSArray<UIImage *> *> *icons;
     if (!icons) icons = [NSMutableDictionary dictionary];
-    NSNumber *key = @(tab * 2 + (faded ? 1 : 0));
+    NSNumber *key = @(side * 100 + tab * 2 + (faded ? 1 : 0));
     NSArray<UIImage *> *variants = icons[key];   // light, dark, both
     if (!variants) {
-        UIImage *lightImage = ApolloHolidayRender(tab, ApolloHolidayColor(0x1C1C1E), faded);
-        UIImage *darkImage = ApolloHolidayRender(tab, ApolloHolidayColor(0xF2F2F7), faded);
+        UIImage *lightImage = ApolloHolidayRender(tab, ApolloHolidayColor(0x1C1C1E), faded, side);
+        UIImage *darkImage = ApolloHolidayRender(tab, ApolloHolidayColor(0xF2F2F7), faded, side);
         // Without the display scale in the traits the asset hands the image back at 1x.
         UITraitCollection *scale = [UITraitCollection traitCollectionWithDisplayScale:lightImage.scale];
         UITraitCollection *light = [UITraitCollection traitCollectionWithTraitsFromCollections:@[
@@ -245,13 +250,17 @@ static UIImage *ApolloHolidayIcon(ApolloHolidayTab tab, BOOL faded, UIUserInterf
         [sApolloHolidayBitmaps addObject:(__bridge id)darkImage.CGImage];
         variants = @[ lightImage, darkImage, both ];
         icons[key] = variants;
-        HolidayTabIconsLog(@"drew tab %ld%@", (long)tab, faded ? @" faded" : @"");
+        HolidayTabIconsLog(@"drew tab %ld%@ at %.0f pt", (long)tab, faded ? @" faded" : @"", side);
     }
     switch (style) {
         case UIUserInterfaceStyleLight: return variants[0];
         case UIUserInterfaceStyleDark: return variants[1];
         default: return variants[2];
     }
+}
+
+static UIImage *ApolloHolidayIcon(ApolloHolidayTab tab, BOOL faded, UIUserInterfaceStyle style) {
+    return ApolloHolidayIconOfSide(tab, faded, style, kApolloHolidayTabIconSide);
 }
 
 // The appearance the classic bar's icons are drawn for.
@@ -320,10 +329,11 @@ static UIImage *ApolloHolidayImageForSetter(UITabBarItem *item, UIImage *image, 
     return original;
 }
 
-static void ApolloHolidaySyncMainTabBar(NSString *reason) {
-    UITabBarController *tabs = (UITabBarController *)ApolloMainTabBarController();
+// iPad Layout's sidebar tabs report no viewControllers; the pane keeps
+// Apollo's five roots.
+static void ApolloHolidaySyncTabBarController(UITabBarController *tabs, NSString *reason) {
     if (![tabs isKindOfClass:UITabBarController.class]) return;
-    NSArray<UIViewController *> *controllers = tabs.viewControllers;
+    NSArray<UIViewController *> *controllers = ApolloPaneSidebarRootControllers(tabs) ?: tabs.viewControllers;
     if (controllers.count != ApolloHolidayTabCount) {
         HolidayTabIconsLog(@"skipped (%@): %lu tabs", reason, (unsigned long)controllers.count);
         return;
@@ -340,15 +350,19 @@ static void ApolloHolidaySyncMainTabBar(NSString *reason) {
         BOOL wantsOurs = ApolloHolidayTabIconsShowOnItem(item);
         BOOL styleChanged = wantsOurs && !IsLiquidGlass() &&
             [objc_getAssociatedObject(item, &kApolloHolidayClassicStyleKey) integerValue] != ApolloHolidayClassicBarStyle();
-        if (!styleChanged &&
-            ApolloHolidayImageComesFromUs(item.image) == wantsOurs &&
-            ApolloHolidayImageComesFromUs(item.selectedImage) == wantsOurs) {
-            continue;
+        if (styleChanged ||
+            ApolloHolidayImageComesFromUs(item.image) != wantsOurs ||
+            ApolloHolidayImageComesFromUs(item.selectedImage) != wantsOurs) {
+            // The setter hooks below swap the icons in or back out.
+            item.image = item.image;
+            item.selectedImage = item.selectedImage;
+            changed++;
         }
-        // The setter hooks below swap the icons in or back out.
-        item.image = item.image;
-        item.selectedImage = item.selectedImage;
-        changed++;
+        // Also when nothing changed: a rebuilt sidebar copied the tab bar's size.
+        ApolloPaneSidebarSetTabImage(item, wantsOurs
+            ? ApolloHolidayIconOfSide((ApolloHolidayTab)ApolloHolidayItemTab(item).integerValue, NO,
+                                      UIUserInterfaceStyleUnspecified, kApolloHolidaySidebarIconSide)
+            : item.image);
     }
     if (changed) {
         ApolloDuoRailRefreshGlyphs();
@@ -356,11 +370,27 @@ static void ApolloHolidaySyncMainTabBar(NSString *reason) {
     }
 }
 
+// Every window's tab bar: an iPad can have several.
+static void ApolloHolidaySyncTabBars(NSString *reason) {
+    NSMutableArray<UIViewController *> *synced = [NSMutableArray array];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        UIViewController *tabs = ApolloMainTabBarControllerForScene((UIWindowScene *)scene);
+        if (!tabs || [synced indexOfObjectIdenticalTo:tabs] != NSNotFound) continue;
+        [synced addObject:tabs];
+        ApolloHolidaySyncTabBarController((UITabBarController *)tabs, reason);
+    }
+}
+
+void ApolloHolidayTabIconsApplyToTabBarController(UITabBarController *tabs) {
+    if (sHolidayTabIconsEnabled) ApolloHolidaySyncTabBarController(tabs, @"tabs rebuilt");
+}
+
 void ApolloHolidayTabIconsSetEnabled(BOOL enabled) {
     if (sHolidayTabIconsEnabled == enabled) return;
     sHolidayTabIconsEnabled = enabled;
     [NSUserDefaults.standardUserDefaults setBool:enabled forKey:UDKeyHolidayTabIconsEnabled];
-    ApolloHolidaySyncMainTabBar(@"setting changed");
+    ApolloHolidaySyncTabBars(@"setting changed");
 }
 
 #pragma mark - Hooks
@@ -383,13 +413,13 @@ void ApolloHolidayTabIconsSetEnabled(BOOL enabled) {
 - (void)didMoveToWindow {
     %orig;
     if (!sHolidayTabIconsEnabled || !((UIView *)self).window) return;
-    dispatch_async(dispatch_get_main_queue(), ^{ ApolloHolidaySyncMainTabBar(@"tab bar in window"); });
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloHolidaySyncTabBars(@"tab bar in window"); });
 }
 
 - (void)setItems:(NSArray<UITabBarItem *> *)items animated:(BOOL)animated {
     %orig;
     if (!sHolidayTabIconsEnabled) return;
-    dispatch_async(dispatch_get_main_queue(), ^{ ApolloHolidaySyncMainTabBar(@"items changed"); });
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloHolidaySyncTabBars(@"items changed"); });
 }
 
 // The classic bar keeps the variant it was handed: redraw on a light/dark switch.
@@ -397,7 +427,7 @@ void ApolloHolidayTabIconsSetEnabled(BOOL enabled) {
     %orig;
     if (!sHolidayTabIconsEnabled || IsLiquidGlass()) return;
     if (previousTraitCollection.userInterfaceStyle == ((UIView *)self).traitCollection.userInterfaceStyle) return;
-    dispatch_async(dispatch_get_main_queue(), ^{ ApolloHolidaySyncMainTabBar(@"appearance changed"); });
+    dispatch_async(dispatch_get_main_queue(), ^{ ApolloHolidaySyncTabBars(@"appearance changed"); });
 }
 
 %end
