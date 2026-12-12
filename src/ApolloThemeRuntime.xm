@@ -1765,6 +1765,16 @@ static void PostThemeNotifications(void) {
     [nc postNotificationName:@"com.christianselig.CommentsColorThemeChanged" object:nil];
 }
 
+// Apollo's ThemeableWindow answers every style change it is told about with a
+// full theme broadcast (each listener re-themes and reloads its table). One
+// flip tells it four times, because the setter and updateTraitsIfNeeded each
+// report both halves, so the gate lets only the first restore-direction call
+// through and Apollo repaints once, for the real style. Passing the opposite
+// half instead leaves Apollo believing that style is current. Main thread only.
+enum : uint8_t { kFlipGateOff, kFlipGateHold, kFlipGatePassOne };
+static uint8_t sFlipGate = kFlipGateOff;
+static NSUInteger sFlipGatePassed = 0, sFlipGateHeld = 0;
+
 // Flip each window's override style to drive a full trait-change cascade
 // (re-resolves cached dynamic colors). On iOS 17+ the flip and the restore
 // both apply in this turn, so no frame is drawn in the opposite style; before
@@ -1772,15 +1782,24 @@ static void PostThemeNotifications(void) {
 static void LegacyFlipRepaint(void) {
     NSArray<UIWindow *> *windows = ApolloAllWindows();
     if (@available(iOS 17.0, *)) {
+        sFlipGatePassed = sFlipGateHeld = 0;
         for (UIWindow *w in windows) {
             UIUserInterfaceStyle saved = w.overrideUserInterfaceStyle;
             UIUserInterfaceStyle eff = w.traitCollection.userInterfaceStyle;
-            w.overrideUserInterfaceStyle = (eff == UIUserInterfaceStyleDark)
-                ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
-            [w updateTraitsIfNeeded];
-            w.overrideUserInterfaceStyle = saved;
-            [w updateTraitsIfNeeded];
+            @try {
+                sFlipGate = kFlipGateHold;
+                w.overrideUserInterfaceStyle = (eff == UIUserInterfaceStyleDark)
+                    ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
+                [w updateTraitsIfNeeded];
+                sFlipGate = kFlipGatePassOne;
+                w.overrideUserInterfaceStyle = saved;
+                [w updateTraitsIfNeeded];
+            } @finally {
+                sFlipGate = kFlipGateOff;
+            }
         }
+        ApolloLog(@"ThemeRuntime: flip told Apollo's window %lu time(s), held back %lu",
+                  (unsigned long)sFlipGatePassed, (unsigned long)sFlipGateHeld);
         return;
     }
     NSMutableArray<NSNumber *> *saved = [NSMutableArray array];
@@ -1797,11 +1816,22 @@ static void LegacyFlipRepaint(void) {
     });
 }
 
+// Set while a repaint is queued. Theme changes that arrive before it runs
+// (taps queued behind a slow switch) share it, since it reads the state when
+// it runs.
+static std::atomic<bool> sInvalidatePending { false };
+
 void ApolloThemeRuntimeInvalidate(void) {
     BOOL active = ApolloThemeCurrentSnapshot()->enabled;
-    BOOL legacyRepaint = sLegacyRepaint.load(std::memory_order_relaxed);
-    ApolloLog(@"ThemeRuntime: invalidate (active=%d flip=%d postNotifs=%d)", active, legacyRepaint, sPostNativeNotifications);
+    if (sInvalidatePending.exchange(true)) {
+        ApolloLog(@"ThemeRuntime: invalidate (active=%d) joins the queued repaint", active);
+        return;
+    }
+    ApolloLog(@"ThemeRuntime: invalidate (active=%d flip=%d postNotifs=%d)", active,
+              sLegacyRepaint.load(std::memory_order_relaxed), sPostNativeNotifications);
     dispatch_async(dispatch_get_main_queue(), ^{
+        sInvalidatePending.store(false);
+        BOOL legacyRepaint = sLegacyRepaint.load(std::memory_order_relaxed);
         if (sPostNativeNotifications) PostThemeNotifications();
         if (legacyRepaint) LegacyFlipRepaint();
         // Colours re-resolve via the trait cascade, but fonts on existing
@@ -1822,6 +1852,24 @@ void ApolloThemeRuntimeInvalidate(void) {
     sThemeManager = result;
     ApolloLog(@"ThemeRuntime: captured ThemeManager %p", result);
     return result;
+}
+%end
+%end
+
+%group ApolloThemeRuntimeFlipGate
+%hook _TtC6Apollo15ThemeableWindow
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    if (sFlipGate == kFlipGateOff) {
+        %orig;
+        return;
+    }
+    if (sFlipGate == kFlipGateHold) {
+        sFlipGateHeld++;
+        return;
+    }
+    sFlipGate = kFlipGateHold;
+    sFlipGatePassed++;
+    %orig;
 }
 %end
 %end
@@ -2647,6 +2695,7 @@ static char kApolloNavigationDualTitleTintPinnedKey;
         }
         BOOL haveTM = objc_getClass("_TtC6Apollo12ThemeManager") != nil;
         if (haveTM) %init(ApolloThemeRuntimeManagerHook);
+        if (objc_getClass("_TtC6Apollo15ThemeableWindow")) %init(ApolloThemeRuntimeFlipGate);
         ApolloLog(@"ThemeRuntime: ctor — UIColor hooks installed, ThemeManager hook=%d", haveTM);
         // Crash kill-switch bookkeeping + initial compile.
         ApolloThemeStore *store = [ApolloThemeStore shared];
