@@ -219,6 +219,7 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloForYouFeedModel.m \
     $(SRC_DIR)/ApolloForYouFeed.xm \
     $(SRC_DIR)/ApolloGalleryOrientation.xm \
+    $(SRC_DIR)/ApolloGalleryStatusBar.xm \
     $(SRC_DIR)/ApolloBannedProfile.xm \
     $(SRC_DIR)/ApolloImageUploadHost.xm \
     $(SRC_DIR)/ApolloNewVideoPost.xm \
