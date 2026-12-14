@@ -1015,6 +1015,11 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
 
 #pragma mark Lifecycle
 
+// Hidden like in the viewer. ApolloGalleryStatusBar.xm gets UIKit to ask.
+- (BOOL)prefersStatusBarHidden {
+    return YES;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     // Gallery can inherit an opaque navigation-bar appearance when Header
