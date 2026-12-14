@@ -654,6 +654,7 @@ static void *kApolloGalleryTileItemStatusContext = &kApolloGalleryTileItemStatus
 @property (nonatomic, weak) UIGestureRecognizer *contextMenuPopGesture;
 @property (nonatomic) BOOL popGestureEnabledBeforeContextMenu;
 @property (nonatomic, strong, nullable) UIBarButtonItem *filterBarButtonItem;
+@property (nonatomic) BOOL hidesStatusBar;
 @property (nonatomic) NSInteger tileSizeIndex;
 @property (nonatomic, strong) UIPinchGestureRecognizer *tilePinch;
 // On the navigation container while the grid is on screen; begins only during
@@ -1015,6 +1016,46 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
 
 #pragma mark Lifecycle
 
+// Hidden like in the viewer. ApolloGalleryStatusBar.xm gets UIKit to ask.
+- (BOOL)prefersStatusBarHidden {
+    return self.hidesStatusBar;
+}
+
+- (UIStatusBarAnimation)preferredStatusBarUpdateAnimation {
+    return UIStatusBarAnimationSlide;
+}
+
+// Without a notch or Dynamic Island holding the top inset (iPad, iPhone SE),
+// the top bar moves into the status bar's place, so the change is animated
+// instead of landing in one frame.
+- (void)apollo_setStatusBarHidden:(BOOL)hidden {
+    if (self.hidesStatusBar == hidden) return;
+    __weak typeof(self) weakSelf = self;
+    __weak UINavigationController *navigation = self.navigationController;
+    void (^apply)(void) = ^{
+        weakSelf.hidesStatusBar = hidden;
+        // After Back the grid is off the stack, so the stack asks again.
+        [navigation setNeedsStatusBarAppearanceUpdate];
+    };
+    id<UIViewControllerTransitionCoordinator> coordinator = self.transitionCoordinator;
+    if (!coordinator.isAnimated) {
+        apply();
+        return;
+    }
+    // Hiding rides a push or a tapped Back. Showing during Back turns the
+    // classic bar's back button system blue, so it waits for the page to land,
+    // as does any change during a drag. A cancelled drag changes nothing.
+    if (hidden && !coordinator.isInteractive
+        && [coordinator animateAlongsideTransition:^(__unused id context) { apply(); } completion:nil]) return;
+    [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        if (context.isCancelled) return;
+        // UIKit lays out without animation in this callback.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [UIView animateWithDuration:0.25 animations:apply];
+        });
+    }];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     // Gallery can inherit an opaque navigation-bar appearance when Header
@@ -1148,6 +1189,7 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self apollo_applyImmersiveNavigationAppearance];
+    [self apollo_setStatusBarHidden:YES];
     [self apollo_installDuoBackItem];
 }
 
@@ -1224,6 +1266,7 @@ static BOOL ApolloGalleryPush(ApolloGalleryViewController *gallery,
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    [self apollo_setStatusBarHidden:NO];
     if (self.galleryContextMenuActive) [self.collectionView.contextMenuInteraction dismissMenu];
     [self apollo_finishTilePinchAnimated:NO];
     if (@available(iOS 16.0, *)) {
