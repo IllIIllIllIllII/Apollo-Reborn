@@ -1837,13 +1837,11 @@ static BOOL ApolloGalleryTileAutoplayEnabledForKind(ApolloGalleryMediaKind kind)
         [buttons addObject:sort];
     }
     [buttons addObject:self.filterBarButtonItem];
-    // On the unfolded Duo in landscape, these go at the top of the trailing
-    // rail, where the status bar was before the grid hid it. Everywhere else
-    // they stay in the top bar.
+    // On the unfolded Duo in landscape, UIKit would stack these in the
+    // trailing rail over the grid. Keep them in the top bar, which hides
+    // with the header while the grid scrolls.
     if (@available(iOS 27.1, *)) {
-        UIBarButtonItemAxisBehavior axis = ApolloDeviceIsDuo() ? UIBarButtonItemAxisBehaviorVerticalPreferred
-                                                               : UIBarButtonItemAxisBehaviorHorizontalOnly;
-        for (UIBarButtonItem *button in buttons) button.axisBehavior = axis;
+        for (UIBarButtonItem *button in buttons) button.axisBehavior = UIBarButtonItemAxisBehaviorHorizontalOnly;
     }
     self.navigationItem.rightBarButtonItems = buttons;
 }
