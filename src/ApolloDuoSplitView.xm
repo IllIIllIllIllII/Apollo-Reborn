@@ -1885,7 +1885,10 @@ CGRect ApolloDuoSplitContentFrame(UIViewController *controller, UIView *coordina
     // thread Split View is moving into or out of its own column: it stands
     // full width beside the rail meanwhile, and centering it across the
     // trailing rail would shift its media as it joins or leaves the feed.
-    BOOL besideRail = [state.host showsFeedRail]
+    // Gallery View runs to the screen's edge with the feed rail and the
+    // trailing divider stepped aside, so it centers across the whole pane.
+    UIViewController *shown = page ?: nav.topViewController;
+    BOOL besideRail = [state.host showsFeedRail] && ![shown isKindOfClass:ApolloGalleryViewController.class]
         && (nav == state.feed || (state.host.postsShowingDetail && !state.host.postsColumnsPaired));
     insets.right = besideRail ? state.host.view.safeAreaInsets.right : 0.0;
     // The navigation's leading inset follows the page on top (the rail, or a
