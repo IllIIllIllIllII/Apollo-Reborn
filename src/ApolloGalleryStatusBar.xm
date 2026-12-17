@@ -34,7 +34,11 @@ static UIViewController *ApolloGalleryGridShownBy(UIViewController *page) {
 %hook _TtC6Apollo26ApolloNavigationController
 
 - (UIViewController *)childViewControllerForStatusBarHidden {
-    return ApolloGalleryGridShownBy(((UINavigationController *)self).topViewController) ?: %orig;
+    UINavigationController *navigation = (UINavigationController *)self;
+    UIViewController *grid = ApolloGalleryGridShownBy(navigation.topViewController);
+    // A grid on its way out keeps answering until the page lands.
+    if (!grid) grid = ApolloGalleryGridShownBy([navigation.transitionCoordinator viewControllerForKey:UITransitionContextFromViewControllerKey]);
+    return grid ?: %orig;
 }
 
 %end
@@ -49,7 +53,7 @@ static UIViewController *ApolloGalleryGridShownBy(UIViewController *page) {
 static const CGFloat kApolloGalleryBarEdgeGap = 20;
 static UIEdgeInsets ApolloGalleryBarInsets(UINavigationBar *bar, CGRect frame, UIView *superview, UIEdgeInsets insets) {
     UIWindow *window = superview.window;
-    if (!window || !ApolloDeviceIsDuo()) return insets;
+    if (!window) return insets;
     id navigation = bar.delegate;
     if (![navigation isKindOfClass:[UINavigationController class]]
         || ![((UINavigationController *)navigation).topViewController isKindOfClass:[ApolloGalleryViewController class]]) return insets;
@@ -74,10 +78,10 @@ static UIEdgeInsets ApolloGalleryBarInsets(UINavigationBar *bar, CGRect frame, U
 %ctor {
     %init;
     ApolloLog(@"[GalleryStatusBar] status bar hook installed");
-    if (@available(iOS 27.1, *)) {
-        if ([UINavigationBar instancesRespondToSelector:@selector(_safeAreaInsetsForFrame:inSuperview:ignoreViewController:)]) {
-            %init(ApolloGalleryBarRail);
-            ApolloLog(@"[GalleryStatusBar] rail bar hook installed");
-        }
+    // Only the Duo has the rail.
+    if (ApolloDeviceIsDuo()
+        && [UINavigationBar instancesRespondToSelector:@selector(_safeAreaInsetsForFrame:inSuperview:ignoreViewController:)]) {
+        %init(ApolloGalleryBarRail);
+        ApolloLog(@"[GalleryStatusBar] rail bar hook installed");
     }
 }
