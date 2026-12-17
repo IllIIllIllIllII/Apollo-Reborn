@@ -14,7 +14,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, weak, readonly, nullable) UIView *container;
 // Rows, grouped (ApolloDuoAccountPanelGroups).
 @property(nonatomic, copy) NSArray<NSArray<NSString *> *> *groups;
-// Apollo's own icons, for a section with no symbol of its own.
+// Apollo's own icon for each section, as its profile row shows it.
 @property(nonatomic, copy, nullable) NSDictionary<NSString *, UIImage *> *nativeImages;
 // The section showing: tinted, with a checkmark.
 @property(nonatomic, copy, nullable) NSString *currentTitle;
@@ -27,8 +27,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic, readonly) BOOL tabShown;
 // Any of the panel on screen, settled or moving.
 @property(nonatomic, readonly) BOOL panelVisible;
-// What a section's page keeps clear on its leading side for the tab.
-@property(nonatomic, readonly) CGFloat reserve;
 - (void)setTabShown:(BOOL)shown animated:(BOOL)animated;
 - (void)openAnimated:(BOOL)animated;
 - (void)closeAnimated:(BOOL)animated;

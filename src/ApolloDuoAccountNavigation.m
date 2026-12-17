@@ -184,6 +184,5 @@ ApolloDuoAccountSidebarGeometry ApolloDuoAccountSidebarGeometryFor(CGRect bounds
     geometry.panel = ApolloDuoMirror(panel, bounds, rtl);
     geometry.tabRadius = 22;
     geometry.panelRadius = displayRadius > 40 ? displayRadius - margin : 28;
-    geometry.reserve = tabWidth + 6;
     return geometry;
 }

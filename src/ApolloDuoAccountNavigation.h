@@ -89,8 +89,6 @@ typedef struct {
     CGRect panel;
     CGFloat tabRadius;
     CGFloat panelRadius;
-    // What a section's page reserves on its leading side while the tab shows.
-    CGFloat reserve;
 } ApolloDuoAccountSidebarGeometry;
 
 // `safe*` are the container's safe area insets; `rtl` mirrors everything.

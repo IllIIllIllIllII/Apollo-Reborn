@@ -19,6 +19,7 @@
 #import "ApolloClasses.h"
 
 extern NSArray<UIBarButtonItem *> *ApolloDuoPageLayoutItems(UINavigationItem *item, NSArray<UIBarButtonItem *> *items);
+extern BOOL ApolloDuoAccountRailOwnsItem(UIBarButtonItem *item);
 
 // Use the pill's spring for glyphs without changing button frames,
 // which translation measures when inserting its globe.
@@ -1141,6 +1142,10 @@ static UIBarButtonItem *ApolloActionsNativeItemForDuoButton(UIButton *button, NS
     return item;
 }
 
+UIBarButtonItem *ApolloNavigationActionsDuoRailItem(UIButton *button) {
+    return button ? ApolloActionsNativeItemForDuoButton(button, 0) : nil;
+}
+
 BOOL ApolloNavigationActionsDuoMirrorsButton(UINavigationItem *item, UIView *button) {
     if (!item || !button) return NO;
     // The live items, plus the generated set: a collapsed rail publishes only
@@ -1158,7 +1163,9 @@ static NSArray<UIBarButtonItem *> *ApolloActionsWithoutDuoMirrors(UINavigationIt
     NSMutableArray<UIBarButtonItem *> *kept = [NSMutableArray array];
     NSUInteger firstMirror = NSNotFound, dropped = 0;
     for (UIBarButtonItem *candidate in items) {
-        if (objc_getAssociatedObject(candidate, &kActionsDuoSourceButtonKey)) {
+        // A full-screen Account page puts its own items back when it leaves
+        // the rail; a reopening split briefly reports no rail.
+        if (objc_getAssociatedObject(candidate, &kActionsDuoSourceButtonKey) && !ApolloDuoAccountRailOwnsItem(candidate)) {
             if (firstMirror == NSNotFound) firstMirror = kept.count;
             dropped++;
             continue;

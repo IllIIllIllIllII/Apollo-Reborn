@@ -27,30 +27,6 @@ static CGFloat ApolloDuoClamp01(CGFloat value) {
     return value < 0 ? 0 : value > 1 ? 1 : value;
 }
 
-// SF Symbols for Apollo's profile sections. A section without one keeps
-// Apollo's own icon.
-static NSString *ApolloDuoAccountSidebarSymbol(NSString *title) {
-    static NSDictionary<NSString *, NSString *> *symbols;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        symbols = @{
-            @"Posts": @"doc.text",
-            @"Comments": @"bubble.left",
-            @"Saved": @"bookmark",
-            @"Upvoted": @"arrow.up",
-            @"Downvoted": @"arrow.down",
-            @"Hidden": @"eye.slash",
-            @"Hidden & Deleted": @"archivebox",
-            @"Recently Read": @"clock.arrow.circlepath",
-            @"Friends": @"person.2",
-            @"Multireddits": @"square.stack",
-            @"Trophies": @"trophy",
-            @"Moderator Zone": @"shield.lefthalf.filled",
-        };
-    });
-    return symbols[title];
-}
-
 // The tab takes touches only where it shows; as a panel, everywhere. Escape
 // (VoiceOver's scrub, a keyboard's Escape) closes the panel.
 @interface ApolloDuoAccountSidebarGlass : UIVisualEffectView
@@ -431,11 +407,9 @@ static NSString *ApolloDuoAccountSidebarSymbol(NSString *title) {
 
 #pragma mark - Rows
 
+// The icon each row has on the profile.
 - (UIImage *)imageForTitle:(NSString *)title {
-    NSString *symbol = ApolloDuoAccountSidebarSymbol(title);
-    UIImage *image = symbol ? [UIImage systemImageNamed:symbol] : nil;
-    if (!image) image = [self.nativeImages[title] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    return image;
+    return [self.nativeImages[title] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
 - (void)configureCell:(UICollectionViewListCell *)cell title:(NSString *)title {
@@ -530,10 +504,6 @@ static NSString *ApolloDuoAccountSidebarSymbol(NSString *title) {
 }
 
 #pragma mark - Geometry
-
-- (CGFloat)reserve {
-    return _hasGeometry ? _geometry.reserve : 52;
-}
 
 - (BOOL)panelVisible {
     return _progress > 0.001 || _animator != nil || _dragging;

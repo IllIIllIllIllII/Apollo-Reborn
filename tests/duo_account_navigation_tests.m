@@ -144,7 +144,6 @@ static void testGeometry(void) {
           "the panel floats 12pt inside the display");
     CHECK(CGRectGetWidth(ltr.panel) == 300, "300pt wide at the default text size");
     CHECK(ltr.panelRadius == 40 && ltr.tabRadius == 22, "panel follows the display corners");
-    CHECK(ltr.reserve >= CGRectGetWidth(ltr.tabVisible), "the page reserves the tab's width");
 
     ApolloDuoAccountSidebarGeometry rtl = ApolloDuoAccountSidebarGeometryFor(bounds, 0, 0, 0, 0, YES, 52, 1);
     CHECK(CGRectGetMaxX(rtl.tabVisible) == 951 && CGRectGetMaxX(rtl.panel) == 939, "RTL mirrors to the right edge");

@@ -1839,14 +1839,12 @@ CGFloat ApolloDuoSplitTransitionContentWidth(UIView *view, CGFloat trailingInset
         return MAX(0, width - rail - (!feedColumn && landscape ? trailingInset : 0));
     }
     if (state.split && width >= 800.0 && width > sDuoSplitTargetSize.height) {
-        // A shortcut's pages fill the display; its section also keeps the
-        // edge tab's reserve, so rows measure once at their final width.
+        // A shortcut's pages fill the display (the edge tab floats over
+        // them), so rows measure once at their final width.
         NSArray *pages = state.secondary.viewControllers;
         if ([state.kind isEqualToString:@"account"] && owner.navigationController == state.secondary && owner != state.root
             && ApolloDuoAccountShowsFullScreen(pages.count)) {
-            CGFloat reserve = owner == pages[1] && pages.count == 2
-                ? ApolloDuoAccountSidebarGeometryFor(CGRectMake(0, 0, width, sDuoSplitTargetSize.height), 0, 0, 0, 0, NO, 0, 1).reserve : 0;
-            return MAX(0.0, width - reserve - trailingInset);
+            return MAX(0.0, width - trailingInset);
         }
         UISplitViewController *split = state.split;
         CGFloat primary = MIN(split.maximumPrimaryColumnWidth,
@@ -4623,7 +4621,111 @@ static NSArray<UIBarButtonItem *> *ApolloDuoPageLayoutItemsOnSide(ApolloDuoPageL
     return result;
 }
 
+// A page above the profile fills the display as the feed does, so Apollo's
+// own actions sit in the rail as the feed's do: a custom-view button becomes
+// the feed's native mirror, a plain item turns vertical. Feed Layout and the
+// tweak's other toggles (Apollo-prefixed identifiers) stay in the top bar.
+// Everything reverts when the page leaves full screen.
+@interface ApolloDuoRailMirrorBox : NSObject
+@property(nonatomic, weak) UIBarButtonItem *mirror;
+@end
+@implementation ApolloDuoRailMirrorBox
+@end
+
+static char kApolloDuoAccountRailActions, kApolloDuoRailOriginalItem, kApolloDuoRailMirrorBox, kApolloDuoRailOriginalAxis;
+static NSMapTable<UINavigationItem *, UIViewController *> *sDuoAccountRailPages;
+
+BOOL ApolloDuoAccountRailOwnsItem(UIBarButtonItem *item) {
+    return item && objc_getAssociatedObject(item, &kApolloDuoRailOriginalItem) != nil;
+}
+
+static void ApolloDuoAccountSetItemAxis(UIBarButtonItem *item, UIBarButtonItemAxisBehavior axis) API_AVAILABLE(ios(27.1)) {
+    if (!item.image || item.axisBehavior == axis) return;
+    if (!objc_getAssociatedObject(item, &kApolloDuoRailOriginalAxis))
+        objc_setAssociatedObject(item, &kApolloDuoRailOriginalAxis, @(item.axisBehavior), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    item.axisBehavior = axis;
+}
+
+static UIBarButtonItem *ApolloDuoAccountRailItem(UIBarButtonItem *original) API_AVAILABLE(ios(27.1)) {
+    UIView *custom = original.customView;
+    // A tweak toggle (Saved's Gallery View) stays beside the title as Feed
+    // Layout does; left automatic, UIKit groups it into the rail's pill.
+    if ([original.accessibilityIdentifier hasPrefix:@"Apollo"]) {
+        if (!custom && original.axisBehavior == UIBarButtonItemAxisBehaviorAutomatic)
+            ApolloDuoAccountSetItemAxis(original, UIBarButtonItemAxisBehaviorHorizontalOnly);
+        return original;
+    }
+    if (!custom) {
+        ApolloDuoAccountSetItemAxis(original, UIBarButtonItemAxisBehaviorVerticalPreferred);
+        return original;
+    }
+    UIButton *button = [custom isKindOfClass:UIButton.class] ? (UIButton *)custom : nil;
+    if (!button.currentImage) return original;
+    ApolloDuoRailMirrorBox *box = objc_getAssociatedObject(original, &kApolloDuoRailMirrorBox);
+    UIBarButtonItem *mirror = box.mirror;
+    if (!mirror) {
+        mirror = ApolloNavigationActionsDuoRailItem(button);
+        if (!mirror) return original;
+        mirror.title = button.accessibilityLabel ?: original.accessibilityLabel ?: @"Action";
+        // The mirror keeps the original for the way back; the original only
+        // points at it.
+        objc_setAssociatedObject(mirror, &kApolloDuoRailOriginalItem, original, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        box = [ApolloDuoRailMirrorBox new];
+        box.mirror = mirror;
+        objc_setAssociatedObject(original, &kApolloDuoRailMirrorBox, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return mirror;
+}
+
+static UIBarButtonItem *ApolloDuoAccountTopBarItem(UIBarButtonItem *item) API_AVAILABLE(ios(27.1)) {
+    UIBarButtonItem *original = objc_getAssociatedObject(item, &kApolloDuoRailOriginalItem) ?: item;
+    NSNumber *axis = objc_getAssociatedObject(original, &kApolloDuoRailOriginalAxis);
+    if (axis) {
+        original.axisBehavior = (UIBarButtonItemAxisBehavior)axis.integerValue;
+        objc_setAssociatedObject(original, &kApolloDuoRailOriginalAxis, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return original;
+}
+
+static NSArray<UIBarButtonItem *> *ApolloDuoAccountRailItems(UINavigationItem *navigationItem,
+                                                             NSArray<UIBarButtonItem *> *items) {
+    if (@available(iOS 27.1, *)) {
+        UIViewController *page = items.count ? [sDuoAccountRailPages objectForKey:navigationItem] : nil;
+        if (!page) return items;
+        BOOL rail = [objc_getAssociatedObject(page, &kApolloDuoAccountRailActions) boolValue];
+        NSMutableArray<UIBarButtonItem *> *result = [NSMutableArray arrayWithCapacity:items.count];
+        BOOL changed = NO;
+        for (UIBarButtonItem *candidate in items) {
+            UIBarButtonItem *original = objc_getAssociatedObject(candidate, &kApolloDuoRailOriginalItem) ?: candidate;
+            UIBarButtonItem *mapped = rail ? ApolloDuoAccountRailItem(original) : ApolloDuoAccountTopBarItem(candidate);
+            changed |= mapped != candidate;
+            [result addObject:mapped];
+        }
+        return changed ? result : items;
+    }
+    return items;
+}
+
+static void ApolloDuoAccountSetRailActions(UIViewController *page, BOOL rail) {
+    if (@available(iOS 27.1, *)) {
+        // Apollo's pages only; the tweak's own (Hidden & Deleted) keep their layout.
+        rail &= [NSStringFromClass(page.class) hasPrefix:@"Apollo."];
+        if (!page || [objc_getAssociatedObject(page, &kApolloDuoAccountRailActions) boolValue] == rail) return;
+        UINavigationItem *item = page.navigationItem;
+        if (rail) {
+            if (!sDuoAccountRailPages) sDuoAccountRailPages = [NSMapTable weakToWeakObjectsMapTable];
+            [sDuoAccountRailPages setObject:page forKey:item];
+        }
+        objc_setAssociatedObject(page, &kApolloDuoAccountRailActions, rail ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSArray *items = item.rightBarButtonItems;
+        // Through the items pipeline, which maps them for the new placement.
+        if (items.count) [item setRightBarButtonItems:items animated:NO];
+        ApolloLog(@"[DuoAccount] %@ actions %@", NSStringFromClass(page.class), rail ? @"in the rail" : @"in the bar");
+    }
+}
+
 NSArray<UIBarButtonItem *> *ApolloDuoPageLayoutItems(UINavigationItem *item, NSArray<UIBarButtonItem *> *items) {
+    items = ApolloDuoAccountRailItems(item, items);
     ApolloDuoPageLayoutControl *control = [sDuoPageLayoutOwners objectForKey:item];
     if (!control) return items;
     return ApolloDuoPageLayoutItemsOnSide(control, items, NO);
@@ -6008,7 +6110,7 @@ static CGRect ApolloDuoAccountDetailRect(ApolloDuoSplitState *state) {
 // for this profile visit so its scroll position and sort come back.
 extern NSString *ApolloUsernameFromProfileViewController(UIViewController *viewController);
 static void ApolloDuoAccountSelect(ApolloDuoSplitState *state, NSString *title);
-static char kApolloDuoAccountSectionTitle, kApolloDuoAccountSectionMemory, kApolloDuoAccountTabInset;
+static char kApolloDuoAccountSectionTitle, kApolloDuoAccountSectionMemory;
 
 static void ApolloDuoAccountTagSection(UIViewController *page, NSString *title) {
     if (page && title.length) objc_setAssociatedObject(page, &kApolloDuoAccountSectionTitle, title, OBJC_ASSOCIATION_COPY_NONATOMIC);
@@ -6085,22 +6187,6 @@ static UIViewController *ApolloDuoAccountRememberedSection(ApolloDuoSplitState *
         return nil;
     }
     return page;
-}
-
-// What a section's page keeps clear on its leading side for the tab, kept
-// apart from every other inset on the page.
-static void ApolloDuoSetAccountTabInset(UIViewController *controller, CGFloat inset, BOOL rtl) {
-    if (!controller) return;
-    NSValue *stored = objc_getAssociatedObject(controller, &kApolloDuoAccountTabInset);
-    UIEdgeInsets previous = stored ? stored.UIEdgeInsetsValue : UIEdgeInsetsZero;
-    UIEdgeInsets next = UIEdgeInsetsMake(0, rtl ? 0 : inset, 0, rtl ? inset : 0);
-    if (UIEdgeInsetsEqualToEdgeInsets(previous, next)) return;
-    UIEdgeInsets insets = controller.additionalSafeAreaInsets;
-    insets.left += next.left - previous.left;
-    insets.right += next.right - previous.right;
-    controller.additionalSafeAreaInsets = insets;
-    objc_setAssociatedObject(controller, &kApolloDuoAccountTabInset, inset > 0.5 ? [NSValue valueWithUIEdgeInsets:next] : nil,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // The profile alone keeps the display mode the reader chose for it (sidebar
@@ -6185,8 +6271,8 @@ static ApolloDuoAccountSidebar *ApolloDuoAccountEnsureSidebar(ApolloDuoSplitStat
     return sidebar;
 }
 
-// Shows the tab on a section's own page and keeps that page clear of it.
-// With a coordinator, the tab fades with the push or Back it belongs to (an
+// Shows the tab, floating over a section's own page, and puts the actions of
+// every page above the profile in the rail. With a coordinator, the tab fades with the push or Back it belongs to (an
 // interactive Back scrubs it; a cancelled one puts it back). `stack` is the
 // stack that transition ends on: mid-transition, Apollo's navigation reports
 // its own interim order (the page leaving first).
@@ -6208,10 +6294,8 @@ static void ApolloDuoAccountSyncSidebar(ApolloDuoSplitState *state, NSArray<UIVi
         && ApolloDuoAccountShowsEdgeTab(pages.count, title != nil, presenting, host.accountTransitioning);
     if (presenting && host.accountFullScreen) sDuoAccountTabAwaitingDismissal = state;
     sidebar.currentTitle = title;
-    BOOL rtl = host.view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    for (UIViewController *page in pages) {
-        ApolloDuoSetAccountTabInset(page, page == section && title && host.accountFullScreen ? sidebar.reserve : 0, rtl);
-    }
+    for (UIViewController *page in pages)
+        ApolloDuoAccountSetRailActions(page, host.accountFullScreen && page != state.root);
     if (show == sidebar.tabShown) return;
     ApolloLog(@"[DuoAccount] edge tab %@ pages=%lu section=%@ coordinator=%d", show ? @"shown" : @"hidden",
               (unsigned long)pages.count, title ?: @"none", coordinator != nil);
@@ -6500,9 +6584,9 @@ static void ApolloDuoAccountSelect(ApolloDuoSplitState *state, NSString *title) 
     }
     state.selectingAccountShortcut = YES;
     state.selectingAccountTitle = title;
-    if ([title isEqualToString:@"Hidden & Deleted"]) ApolloHiddenContentPresentFromProfile(state.root);
-    else if ([title isEqualToString:@"Recently Read"]) ApolloRecentlyReadPresentFromViewController(state.root);
-    else ApolloDuoSplitSelectRow(state.root, [NSSet setWithObject:title]);
+    // By the native row's own label: after a portrait visit the first
+    // shortcut cell still hosts the grid, which holds every title.
+    ApolloDuoAccountOpenShortcut(state.root, title);
     state.selectingAccountShortcut = NO;
     state.selectingAccountTitle = nil;
     [state.host.view setNeedsLayout];
@@ -7075,10 +7159,11 @@ static void ApolloDuoSplitClose(ApolloDuoSplitState *state, BOOL preserveDetail)
         [state.feed setViewControllers:@[] animated:NO];
     }
     if ([state.kind isEqualToString:@"account"]) {
-        // The single column has no edge tab: give its pages their width back.
+        // The single column has no edge tab or rail: its pages take their
+        // own actions back.
         [state.host.accountSidebar remove];
         state.host.accountSidebar = nil;
-        for (UIViewController *page in detail) ApolloDuoSetAccountTabInset(page, 0, NO);
+        for (UIViewController *page in detail) ApolloDuoAccountSetRailActions(page, NO);
         state.host.accountTransitioning = NO;
         NSMutableArray *pages = [detail mutableCopy];
         [pages removeObjectIdenticalTo:state.root];
@@ -8609,6 +8694,7 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
     }
     if (state.split && [state.kind isEqualToString:@"account"] && self == state.secondary) {
         [state.secondary setNavigationBarHidden:NO animated:NO];
+        if (state.host.accountFullScreen) ApolloDuoAccountSetRailActions(controller, YES);
     }
     // A sidebar pane's page about to be covered: keep its picture, so a Back
     // onto it can slide it in under the finger (ApolloDuoSidebarBeginBackDrag).
