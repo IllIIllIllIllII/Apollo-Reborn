@@ -16,6 +16,8 @@
 #import "ApolloClasses.h"
 #import "ApolloAccountCredentials.h"
 #import "ApolloDuoAccount.h"
+#import "ApolloDuoAccountNavigation.h"
+#import "ApolloDuoAccountSidebar.h"
 #import "ApolloDuoSubsChrome.h"
 #import "ApolloThemeRuntime.h"
 #import "ApolloCommon.h"
@@ -422,6 +424,14 @@ static void ApolloDuoSetThreadDragOffset(UIView *view, CGFloat offset) {
 - (NSArray<UIBarButtonItem *> *)accountActionItems;
 @property(nonatomic, strong) UINavigationBar *sidebarNavigationBar;
 @property(nonatomic, strong) UIButton *profileBackButton;
+// Landscape Account: anything above the profile fills the display
+// (ApolloDuoAccountApplyFullScreen), and the display mode the profile goes
+// back to; the leading edge tab and its sidebar; a layout change sliding.
+@property(nonatomic) BOOL accountFullScreen;
+@property(nonatomic, strong) NSNumber *accountOverviewDisplayMode;
+@property(nonatomic, strong) ApolloDuoAccountSidebar *accountSidebar;
+@property(nonatomic) BOOL accountTransitioning;
+@property(nonatomic) BOOL accountRemeasurePending;
 // Landscape: the leading column of feed shortcuts beside feed pages.
 @property(nonatomic, strong) ApolloDuoFeedRail *feedRail;
 // Beside the rail: a plain backdrop under UIKit's trailing rail with a divider
@@ -486,6 +496,8 @@ static BOOL ApolloDuoPostsUsesPostAndComments(void) { return sDuoLandscapeLayout
 static BOOL ApolloDuoPostsPairsThreads(ApolloDuoSplitHost *host) {
     return host.postsSplitEnabled && !ApolloDuoPostsUsesPostAndComments();
 }
+
+static void ApolloDuoAccountHostDidLayout(ApolloDuoSplitHost *host);
 
 @implementation ApolloDuoSplitHost
 - (void)viewDidLoad {
@@ -704,6 +716,11 @@ static BOOL ApolloDuoPostsPairsThreads(ApolloDuoSplitHost *host) {
     if (_feedTransitionLink) ApolloFullFrameRateEnd(0);
     [_feedTransitionLink invalidate];
 }
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    // Another tab, or a page over the whole split: the sidebar is transient.
+    [self.accountSidebar closeAnimated:NO];
+}
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     [self.postContent pausePlayback];
@@ -723,6 +740,8 @@ static BOOL ApolloDuoPostsPairsThreads(ApolloDuoSplitHost *host) {
     ApolloDuoPostsStopGeometry(self.searchNavigation.viewIfLoaded);
 }
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    // A rotation or fold leaves the layout the sidebar was opened in.
+    [self.accountSidebar closeAnimated:NO];
     [self.postContentDivider cancel];
     [self.dividerGrip cancel];
     ApolloDuoColumnScrubFinishNow(self);
@@ -1552,10 +1571,13 @@ static BOOL ApolloDuoSafeAreaInsetsMatch(UIEdgeInsets a, UIEdgeInsets b) {
         MAX(24, self.view.safeAreaInsets.top), 88, 58);
     self.profileBackButton.frame = CGRectMake(24, MAX(24, self.view.safeAreaInsets.top), 48, 48);
     // A full-width gallery owns the leading bar area; its Back returns here.
+    // Anything else above the profile fills the display with its own bar,
+    // so the profile's controls go with its header.
     BOOL galleryCovers = displayMode == UISplitViewControllerDisplayModeSecondaryOnly
         && [detail.topViewController isKindOfClass:ApolloGalleryViewController.class];
-    if (self.sidebarNavigationBar.hidden != galleryCovers) self.sidebarNavigationBar.hidden = galleryCovers;
-    if (self.profileBackButton.hidden != galleryCovers) self.profileBackButton.hidden = galleryCovers;
+    BOOL covered = galleryCovers || (self.accountFullScreen && hasDetail);
+    if (self.sidebarNavigationBar.hidden != covered) self.sidebarNavigationBar.hidden = covered;
+    if (self.profileBackButton.hidden != covered) self.profileBackButton.hidden = covered;
     // The overview shows its actions on the column wrapper's bar; a detail
     // page brings its own bar instead.
     UINavigationController *wrapper = (id)self.accountSecondary.parentViewController;
@@ -1563,6 +1585,7 @@ static BOOL ApolloDuoSafeAreaInsetsMatch(UIEdgeInsets a, UIEdgeInsets b) {
     if ([wrapper isKindOfClass:UINavigationController.class] && wrapper.navigationBarHidden == showActions) {
         [wrapper setNavigationBarHidden:!showActions animated:NO];
     }
+    ApolloDuoAccountHostDidLayout(self);
 }
 @end
 
@@ -1619,6 +1642,10 @@ static BOOL ApolloDuoSafeAreaInsetsMatch(UIEdgeInsets a, UIEdgeInsets b) {
 @property(nonatomic, strong) UIViewController *accountForwardPage;
 @property(nonatomic, copy) NSArray<UIViewController *> *accountForwardStack;
 @property(nonatomic) BOOL selectingAccountShortcut;
+// The shortcut being selected, for the page it opens to carry; and whether
+// that page replaces a section already filling the display.
+@property(nonatomic, copy) NSString *selectingAccountTitle;
+@property(nonatomic) BOOL accountSectionSwitch;
 @property(nonatomic) BOOL changing;
 @property(nonatomic) BOOL postsTogglingSplit;
 // The thread the last close took from beside the feed, which a forward swipe
@@ -1812,6 +1839,15 @@ CGFloat ApolloDuoSplitTransitionContentWidth(UIView *view, CGFloat trailingInset
         return MAX(0, width - rail - (!feedColumn && landscape ? trailingInset : 0));
     }
     if (state.split && width >= 800.0 && width > sDuoSplitTargetSize.height) {
+        // A shortcut's pages fill the display; its section also keeps the
+        // edge tab's reserve, so rows measure once at their final width.
+        NSArray *pages = state.secondary.viewControllers;
+        if ([state.kind isEqualToString:@"account"] && owner.navigationController == state.secondary && owner != state.root
+            && ApolloDuoAccountShowsFullScreen(pages.count)) {
+            CGFloat reserve = owner == pages[1] && pages.count == 2
+                ? ApolloDuoAccountSidebarGeometryFor(CGRectMake(0, 0, width, sDuoSplitTargetSize.height), 0, 0, 0, 0, NO, 0, 1).reserve : 0;
+            return MAX(0.0, width - reserve - trailingInset);
+        }
         UISplitViewController *split = state.split;
         CGFloat primary = MIN(split.maximumPrimaryColumnWidth,
                               MAX(split.minimumPrimaryColumnWidth,
@@ -2138,7 +2174,8 @@ static void ApolloDuoSplitApplySidebarWidth(ApolloDuoSplitState *state, BOOL hal
         CGFloat secondaryMinimum = state.feed || halfWidth ? 240.0 : UISplitViewControllerAutomaticDimension;
         if (split.minimumSecondaryColumnWidth != secondaryMinimum) split.minimumSecondaryColumnWidth = secondaryMinimum;
     }
-    if (halfWidth && !state.feed) {
+    // Account's pages above the profile fill both halves of the fold.
+    if (halfWidth && !state.feed && !state.host.accountFullScreen) {
         split.preferredDisplayMode = UISplitViewControllerDisplayModeOneBesideSecondary;
         [split showColumn:UISplitViewControllerColumnPrimary];
     }
@@ -5961,17 +5998,432 @@ static CGRect ApolloDuoAccountDetailRect(ApolloDuoSplitState *state) {
     return CGRectMake(left, 0, CGRectGetWidth(host.bounds) - left, CGRectGetHeight(host.bounds));
 }
 
+#pragma mark - Account sections
+
+// Landscape Account keeps the profile (header, shortcut column, Overview) as
+// home. A shortcut opens its page across the whole display, as Posts shows a
+// feed, and so does anything opened from the Overview. A section's page
+// replaces the last one (Back always returns to the profile), keeps a small
+// glass tab on the leading edge for the profile's other sections, and is kept
+// for this profile visit so its scroll position and sort come back.
+extern NSString *ApolloUsernameFromProfileViewController(UIViewController *viewController);
+static void ApolloDuoAccountSelect(ApolloDuoSplitState *state, NSString *title);
+static char kApolloDuoAccountSectionTitle, kApolloDuoAccountSectionMemory, kApolloDuoAccountTabInset;
+
+static void ApolloDuoAccountTagSection(UIViewController *page, NSString *title) {
+    if (page && title.length) objc_setAssociatedObject(page, &kApolloDuoAccountSectionTitle, title, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+static ApolloDuoAccountShortcuts *ApolloDuoAccountShortcutsFor(ApolloDuoSplitState *state) {
+    id shortcuts = state.primary.viewControllers.firstObject;
+    return [shortcuts isKindOfClass:ApolloDuoAccountShortcuts.class] ? shortcuts : nil;
+}
+
+static NSArray<NSString *> *ApolloDuoAccountOfferedSections(ApolloDuoSplitState *state) {
+    return [ApolloDuoAccountShortcutsFor(state) offeredShortcuts] ?: @[];
+}
+
+// The section a page above the profile belongs to: the shortcut that opened
+// it, or for one opened before the split existed (the cover display) a feed
+// or list titled after one. A thread is never a section.
+static NSString *ApolloDuoAccountSectionTitleOf(ApolloDuoSplitState *state, UIViewController *page) {
+    NSString *tag = page ? objc_getAssociatedObject(page, &kApolloDuoAccountSectionTitle) : nil;
+    if (tag.length) return tag;
+    NSArray<UIViewController *> *pages = state.secondary.viewControllers;
+    if (!page || pages.count < 2 || pages[1] != page) return nil;
+    if (ApolloClassCommentsViewController && [page isKindOfClass:ApolloClassCommentsViewController]) return nil;
+    NSString *title = page.navigationItem.title ?: page.title;
+    for (NSString *offered in ApolloDuoAccountOfferedSections(state)) {
+        if (title.length && [offered caseInsensitiveCompare:title] == NSOrderedSame) return offered;
+    }
+    return nil;
+}
+
+// The signed-in account: the Account tab's own profile.
+static NSString *ApolloDuoActiveAccountName(void) {
+    UITabBarController *tabs = (id)ApolloMainTabBarController();
+    if (![tabs isKindOfClass:UITabBarController.class]) return nil;
+    for (UIViewController *child in tabs.viewControllers) {
+        if (![child isKindOfClass:UINavigationController.class]) continue;
+        UINavigationController *navigation = (id)child;
+        ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(navigation, NO);
+        UIViewController *root = state.split ? (state.tabRoot ?: state.root) : navigation.viewControllers.firstObject;
+        if ([ApolloDuoSplitKind(root) isEqualToString:@"account"]) return ApolloUsernameFromProfileViewController(root);
+    }
+    return nil;
+}
+
+static ApolloDuoAccountSectionMemory *ApolloDuoAccountMemory(ApolloDuoSplitState *state) {
+    UIViewController *root = state.root;
+    if (!root) return nil;
+    ApolloDuoAccountSectionMemory *memory = objc_getAssociatedObject(root, &kApolloDuoAccountSectionMemory);
+    if (!memory) {
+        memory = [ApolloDuoAccountSectionMemory new];
+        objc_setAssociatedObject(root, &kApolloDuoAccountSectionMemory, memory, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return memory;
+}
+
+static NSString *ApolloDuoAccountScope(ApolloDuoSplitState *state) {
+    return ApolloDuoAccountSectionScope(ApolloDuoActiveAccountName(), ApolloUsernameFromProfileViewController(state.root));
+}
+
+static void ApolloDuoAccountRememberSection(ApolloDuoSplitState *state, UIViewController *page) {
+    NSString *title = ApolloDuoAccountSectionTitleOf(state, page);
+    if (!title) return;
+    [ApolloDuoAccountMemory(state) remember:page title:title scope:ApolloDuoAccountScope(state)];
+}
+
+// The page this visit kept for `title`, if it is still free to show again.
+static UIViewController *ApolloDuoAccountRememberedSection(ApolloDuoSplitState *state, NSString *title) {
+    ApolloDuoAccountSectionMemory *memory = ApolloDuoAccountMemory(state);
+    UIViewController *page = [memory pageForTitle:title scope:ApolloDuoAccountScope(state)
+                                          offered:ApolloDuoAccountOfferedSections(state)];
+    if (!page) return nil;
+    if (page.parentViewController && page.navigationController != state.secondary) {
+        [memory forget:title];
+        return nil;
+    }
+    return page;
+}
+
+// What a section's page keeps clear on its leading side for the tab, kept
+// apart from every other inset on the page.
+static void ApolloDuoSetAccountTabInset(UIViewController *controller, CGFloat inset, BOOL rtl) {
+    if (!controller) return;
+    NSValue *stored = objc_getAssociatedObject(controller, &kApolloDuoAccountTabInset);
+    UIEdgeInsets previous = stored ? stored.UIEdgeInsetsValue : UIEdgeInsetsZero;
+    UIEdgeInsets next = UIEdgeInsetsMake(0, rtl ? 0 : inset, 0, rtl ? inset : 0);
+    if (UIEdgeInsetsEqualToEdgeInsets(previous, next)) return;
+    UIEdgeInsets insets = controller.additionalSafeAreaInsets;
+    insets.left += next.left - previous.left;
+    insets.right += next.right - previous.right;
+    controller.additionalSafeAreaInsets = insets;
+    objc_setAssociatedObject(controller, &kApolloDuoAccountTabInset, inset > 0.5 ? [NSValue valueWithUIEdgeInsets:next] : nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// The profile alone keeps the display mode the reader chose for it (sidebar
+// shown or hidden); anything above it fills the display.
+static void ApolloDuoAccountApplyFullScreen(ApolloDuoSplitState *state, BOOL fullScreen) {
+    ApolloDuoSplitHost *host = state.host;
+    UISplitViewController *split = state.split;
+    if (!split || host.accountFullScreen == fullScreen) return;
+    host.accountFullScreen = fullScreen;
+    UISplitViewControllerDisplayMode mode;
+    if (fullScreen) {
+        BOOL hidden = split.displayMode == UISplitViewControllerDisplayModeSecondaryOnly;
+        host.accountOverviewDisplayMode = @(hidden ? UISplitViewControllerDisplayModeSecondaryOnly
+                                                   : UISplitViewControllerDisplayModeOneBesideSecondary);
+        mode = UISplitViewControllerDisplayModeSecondaryOnly;
+        // UIKit's own edge swipe would bring the profile column over a page.
+        split.presentsWithGesture = NO;
+        split.preferredDisplayMode = mode;
+        [split hideColumn:UISplitViewControllerColumnPrimary];
+    } else {
+        mode = host.accountOverviewDisplayMode
+            ? (UISplitViewControllerDisplayMode)host.accountOverviewDisplayMode.integerValue
+            : UISplitViewControllerDisplayModeOneBesideSecondary;
+        // In book posture the column always sits on its half of the fold.
+        if (state.halfWidthSidebar) mode = UISplitViewControllerDisplayModeOneBesideSecondary;
+        host.accountOverviewDisplayMode = nil;
+        split.presentsWithGesture = YES;
+        split.preferredDisplayMode = mode;
+        if (mode != UISplitViewControllerDisplayModeSecondaryOnly) [split showColumn:UISplitViewControllerColumnPrimary];
+    }
+    // Layout reads the announced mode before UIKit reports it.
+    host.accountDisplayMode = @(mode);
+    ApolloLog(@"[DuoAccount] %@", fullScreen ? @"page fills the display" : @"back to the profile layout");
+}
+
+static void ApolloDuoAccountRefreshSidebar(ApolloDuoSplitState *state) {
+    ApolloDuoAccountSidebar *sidebar = state.host.accountSidebar;
+    ApolloDuoAccountShortcuts *shortcuts = ApolloDuoAccountShortcutsFor(state);
+    if (!sidebar || !shortcuts) return;
+    NSArray<NSString *> *offered = [shortcuts offeredShortcuts];
+    sidebar.nativeImages = [shortcuts shortcutImages];
+    sidebar.groups = ApolloDuoAccountPanelGroups(offered, ApolloDuoSplitIsOwnAccountController(state.root));
+    sidebar.avatar = ApolloDuoAccountHeaderAvatar(state.host.accountHeader);
+    sidebar.name = ApolloDuoAccountHeaderName(state.host.accountHeader);
+    // The account or profile may have changed since these pages were kept.
+    [ApolloDuoAccountMemory(state) pruneForScope:ApolloDuoAccountScope(state) offered:offered];
+}
+
+static void ApolloDuoAccountSidebarSelect(ApolloDuoSplitState *state, NSString *title) {
+    if (!state.split || state.changing || state.host.accountTransitioning) return;
+    NSArray<UIViewController *> *pages = state.secondary.viewControllers;
+    NSString *current = pages.count > 1 ? ApolloDuoAccountSectionTitleOf(state, pages[1]) : nil;
+    BOOL remembered = title && ApolloDuoAccountRememberedSection(state, title) != nil;
+    switch (ApolloDuoAccountSelectionFor(title, current, pages.count == 2, remembered)) {
+        case ApolloDuoAccountSelectionDismiss:
+            return;
+        case ApolloDuoAccountSelectionProfile:
+            ApolloDuoAccountSelect(state, @"Overview");
+            return;
+        case ApolloDuoAccountSelectionReuse:
+        case ApolloDuoAccountSelectionOpen:
+            ApolloDuoAccountSelect(state, title);
+            return;
+    }
+}
+
+static ApolloDuoAccountSidebar *ApolloDuoAccountEnsureSidebar(ApolloDuoSplitState *state) {
+    ApolloDuoSplitHost *host = state.host;
+    if (host.accountSidebar || !host.isViewLoaded) return host.accountSidebar;
+    ApolloDuoAccountSidebar *sidebar = [[ApolloDuoAccountSidebar alloc] initWithContainer:host.view];
+    __weak ApolloDuoSplitState *weakState = state;
+    sidebar.willOpen = ^{
+        ApolloDuoSplitState *live = weakState;
+        if (live) ApolloDuoAccountRefreshSidebar(live);
+    };
+    sidebar.didSelect = ^(NSString *title) {
+        ApolloDuoSplitState *live = weakState;
+        if (live) ApolloDuoAccountSidebarSelect(live, title);
+    };
+    host.accountSidebar = sidebar;
+    ApolloDuoAccountRefreshSidebar(state);
+    return sidebar;
+}
+
+// Shows the tab on a section's own page and keeps that page clear of it.
+// With a coordinator, the tab fades with the push or Back it belongs to (an
+// interactive Back scrubs it; a cancelled one puts it back). `stack` is the
+// stack that transition ends on: mid-transition, Apollo's navigation reports
+// its own interim order (the page leaving first).
+// The section whose tab hid for a presentation (Moderator Zone's menu, a
+// sort sheet): a dismissal over it doesn't lay the host out again.
+static __weak ApolloDuoSplitState *sDuoAccountTabAwaitingDismissal;
+
+static void ApolloDuoAccountSyncSidebar(ApolloDuoSplitState *state, NSArray<UIViewController *> *stack,
+                                        id<UIViewControllerTransitionCoordinator> coordinator) {
+    ApolloDuoSplitHost *host = state.host;
+    if (!state.split || ![state.kind isEqualToString:@"account"] || !host.isViewLoaded) return;
+    ApolloDuoAccountSidebar *sidebar = ApolloDuoAccountEnsureSidebar(state);
+    if (!sidebar) return;
+    NSArray<UIViewController *> *pages = stack ?: state.secondary.viewControllers;
+    UIViewController *section = pages.count > 1 ? pages[1] : nil;
+    NSString *title = section ? ApolloDuoAccountSectionTitleOf(state, section) : nil;
+    BOOL presenting = host.presentedViewController != nil;
+    BOOL show = host.accountFullScreen
+        && ApolloDuoAccountShowsEdgeTab(pages.count, title != nil, presenting, host.accountTransitioning);
+    if (presenting && host.accountFullScreen) sDuoAccountTabAwaitingDismissal = state;
+    sidebar.currentTitle = title;
+    BOOL rtl = host.view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    for (UIViewController *page in pages) {
+        ApolloDuoSetAccountTabInset(page, page == section && title && host.accountFullScreen ? sidebar.reserve : 0, rtl);
+    }
+    if (show == sidebar.tabShown) return;
+    ApolloLog(@"[DuoAccount] edge tab %@ pages=%lu section=%@ coordinator=%d", show ? @"shown" : @"hidden",
+              (unsigned long)pages.count, title ?: @"none", coordinator != nil);
+    __weak ApolloDuoSplitState *weakState = state;
+    BOOL alongside = [coordinator animateAlongsideTransition:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+        [sidebar setTabShown:show animated:NO];
+    } completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+        ApolloDuoSplitState *live = weakState;
+        if (live) ApolloDuoAccountSyncSidebar(live, nil, nil);
+    }];
+    if (!alongside) [sidebar setTabShown:show animated:host.view.window != nil];
+}
+
+// A page re-hosted by a rotation is first measured beside the profile column,
+// which then hides. Its table keeps its bounds, so Texture never re-measures
+// the rows, and the table's own safe-area pass skips it while it is off
+// screen. Once the layout settles, measure the page on top again (a no-op
+// when its width is unchanged).
+static void ApolloDuoAccountRemeasureAfter(ApolloDuoSplitState *state, double delay, NSUInteger attempts) {
+    __weak ApolloDuoSplitState *weakState = state;
+    __weak ApolloDuoSplitHost *weakHost = state.host;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        ApolloDuoSplitHost *liveHost = weakHost;
+        ApolloDuoSplitState *live = weakState;
+        if (!live.split || live.host != liveHost) {
+            liveHost.accountRemeasurePending = NO;
+            return;
+        }
+        // Still resizing or moving: look again once that settles.
+        if (live.changing || liveHost.accountTransitioning || live.secondary.transitionCoordinator || sDuoSplitResizingTabs) {
+            if (attempts > 1) ApolloDuoAccountRemeasureAfter(live, 0.25, attempts - 1);
+            else liveHost.accountRemeasurePending = NO;
+            return;
+        }
+        liveHost.accountRemeasurePending = NO;
+        UIViewController *top = live.secondary.topViewController;
+        UITableView *table = top.viewIfLoaded.window ? ApolloDuoSplitFindTable(top.view) : nil;
+        if (table) ApolloDuoRailPrepareTableForTransition(table);
+    });
+}
+
+static void ApolloDuoAccountScheduleRemeasure(ApolloDuoSplitState *state) {
+    ApolloDuoSplitHost *host = state.host;
+    if (host.accountRemeasurePending || state.secondary.viewControllers.count < 2) return;
+    host.accountRemeasurePending = YES;
+    ApolloDuoAccountRemeasureAfter(state, 0, 8);
+}
+
+static void ApolloDuoAccountHostDidLayout(ApolloDuoSplitHost *host) {
+    ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(host.accountSecondary.navigation, NO);
+    if (!state || state.host != host || !state.split || state.changing) return;
+    if (host.accountFullScreen) ApolloDuoAccountScheduleRemeasure(state);
+    ApolloDuoAccountSidebar *sidebar = ApolloDuoAccountEnsureSidebar(state);
+    sidebar.avatar = ApolloDuoAccountHeaderAvatar(host.accountHeader);
+    sidebar.name = ApolloDuoAccountHeaderName(host.accountHeader);
+    [sidebar layout];
+    // A cover drag's pictures already show the tab where it was.
+    if (!state.coverDrag) [sidebar bringToFront];
+    if (!state.secondary.transitionCoordinator && !host.accountTransitioning) ApolloDuoAccountSyncSidebar(state, nil, nil);
+}
+
+typedef NS_ENUM(NSInteger, ApolloDuoAccountTransition) {
+    // The profile to a page filling the display: it slides in over the
+    // profile, which falls back and dims, as a push.
+    ApolloDuoAccountTransitionPush,
+    // Back to the profile: the reverse.
+    ApolloDuoAccountTransitionPop,
+    // One section for another: the new one shows through the old.
+    ApolloDuoAccountTransitionReplace,
+};
+
+// Changes between the profile's layout and a page filling the display, or
+// swaps one section for another, as one transition: the new layout is set up
+// at once under a picture of the old, so neither a narrow page nor the
+// profile column ever shows in between.
+static void ApolloDuoAccountChangeLayout(ApolloDuoSplitState *state, NSArray<UIViewController *> *pages,
+                                         NSArray<UIViewController *> *before, BOOL animate, BOOL forgetForward,
+                                         ApolloDuoAccountTransition kind) {
+    ApolloDuoSplitHost *host = state.host;
+    UIView *surface = host.view;
+    UIView *container = surface.superview;
+    BOOL animated = animate && surface.window && container && !host.accountTransitioning;
+    UIView *picture = nil;
+    if (animated) {
+        picture = kind == ApolloDuoAccountTransitionReplace ? [state.secondary.view snapshotViewAfterScreenUpdates:NO]
+                                                            : [surface snapshotViewAfterScreenUpdates:NO];
+        if (!picture) animated = NO;
+    }
+    // The profile as it shows now: a Back drag from the page slides it in.
+    UIView *profilePicture = kind == ApolloDuoAccountTransitionPush && surface.window
+        ? [surface resizableSnapshotViewFromRect:surface.bounds afterScreenUpdates:NO withCapInsets:UIEdgeInsetsZero] : nil;
+    // The sidebar belongs to the page it was opened on; its picture leaves
+    // with that page.
+    if (kind != ApolloDuoAccountTransitionReplace) [host.accountSidebar closeAnimated:NO];
+    [UIView performWithoutAnimation:^{
+        ApolloDuoAccountApplyFullScreen(state, ApolloDuoAccountShowsFullScreen(pages.count));
+        host.pendingAccountDetail = @(pages.count > 1);
+        [state.secondary setViewControllers:pages animated:NO];
+        if (forgetForward) ApolloDuoSplitForgetForward(state.secondary, before);
+        host.pendingAccountDetail = nil;
+        [state.secondary setNavigationBarHidden:pages.count == 1 animated:NO];
+        ApolloDuoAccountSyncSidebar(state, nil, nil);
+        [surface setNeedsLayout];
+        [surface layoutIfNeeded];
+        [state.secondary.view layoutIfNeeded];
+        // The navigation lays a new page out before it reaches the window,
+        // and Texture pages don't lay out again for the safe area they get
+        // there (Friends' segment strip stayed under the title). Once more,
+        // in place.
+        UIView *top = pages.lastObject.viewIfLoaded;
+        if (top.window) {
+            [top setNeedsLayout];
+            [top layoutIfNeeded];
+        }
+    }];
+    if (profilePicture) ApolloDuoSetPagePicture(state.root, profilePicture, surface, surface.bounds);
+    ApolloLog(@"[DuoAccount] %@ to %@ animated=%d", kind == ApolloDuoAccountTransitionPush ? @"opened"
+              : kind == ApolloDuoAccountTransitionPop ? @"returned" : @"switched",
+              NSStringFromClass(pages.lastObject.class), animated);
+    if (!animated) return;
+
+    host.accountTransitioning = YES;
+    container.userInteractionEnabled = NO;
+    __weak ApolloDuoSplitState *weakState = state;
+    void (^finish)(void) = ^{
+        container.userInteractionEnabled = YES;
+        surface.transform = CGAffineTransformIdentity;
+        ApolloDuoSplitState *live = weakState;
+        if (live.host != host) return;
+        host.accountTransitioning = NO;
+        ApolloDuoAccountSyncSidebar(live, nil, nil);
+    };
+    picture.userInteractionEnabled = NO;
+    if (kind == ApolloDuoAccountTransitionReplace || UIAccessibilityIsReduceMotionEnabled()) {
+        // A sibling section, or Reduce Motion: a short crossfade.
+        if (kind == ApolloDuoAccountTransitionReplace) {
+            picture.frame = [state.secondary.view convertRect:state.secondary.view.bounds toView:surface];
+            [surface insertSubview:picture aboveSubview:state.split.view];
+        } else {
+            picture.frame = surface.frame;
+            [container insertSubview:picture aboveSubview:surface];
+        }
+        [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            picture.alpha = 0;
+        } completion:^(__unused BOOL finished) {
+            [picture removeFromSuperview];
+            finish();
+        }];
+        return;
+    }
+    BOOL rtl = surface.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat direction = rtl ? -1 : 1;
+    CGFloat width = CGRectGetWidth(surface.bounds);
+    BOOL push = kind == ApolloDuoAccountTransitionPush;
+    UIView *dim = [UIView new];
+    dim.backgroundColor = UIColor.blackColor;
+    dim.userInteractionEnabled = NO;
+    picture.frame = surface.frame;
+    if (push) {
+        [container insertSubview:picture belowSubview:surface];
+        dim.frame = picture.bounds;
+        dim.alpha = 0;
+        [picture addSubview:dim];
+        surface.transform = CGAffineTransformMakeTranslation(direction * width, 0);
+    } else {
+        [container insertSubview:picture aboveSubview:surface];
+        dim.frame = surface.frame;
+        dim.alpha = 0.12;
+        [container insertSubview:dim belowSubview:picture];
+        surface.transform = CGAffineTransformMakeTranslation(-direction * width * 0.3, 0);
+    }
+    UIViewPropertyAnimator *animator = [[UIViewPropertyAnimator alloc] initWithDuration:0.48 dampingRatio:1.0 animations:^{
+        surface.transform = CGAffineTransformIdentity;
+        picture.transform = CGAffineTransformMakeTranslation(direction * width * (push ? -0.3 : 1.0), 0);
+        dim.alpha = push ? 0.12 : 0;
+    }];
+    [animator addCompletion:^(__unused UIViewAnimatingPosition position) {
+        [picture removeFromSuperview];
+        [dim removeFromSuperview];
+        ApolloFullFrameRateEnd(0.1);
+        finish();
+    }];
+    ApolloFullFrameRateBegin();
+    [animator startAnimation];
+}
+
 static void ApolloDuoAccountSetPagesAnimated(ApolloDuoSplitState *state, NSArray<UIViewController *> *pages,
                                              BOOL animate, BOOL forgetForward) {
     UIView *surface = state.host.view;
+    BOOL sectionSwitch = state.accountSectionSwitch;
+    state.accountSectionSwitch = NO;
     if ([state.secondary.viewControllers isEqualToArray:pages]) return;
+    NSArray<UIViewController *> *before = state.secondary.viewControllers;
+    // A section leaving the slot above the profile is kept for this visit.
+    UIViewController *leavingSection = before.count > 1 ? before[1] : nil;
+    if (leavingSection && (pages.count < 2 || pages[1] != leavingSection)) ApolloDuoAccountRememberSection(state, leavingSection);
     // The page leaving the top, as it shows now: Back onto it, or forward to
     // it, can slide this picture in under the finger.
     if (state.secondary.topViewController != pages.lastObject)
         ApolloDuoRememberPagePicture(state.secondary.topViewController, surface, ApolloDuoAccountDetailRect(state));
-    // Size the destination column before Apollo's navigation controller takes
-    // its transition snapshots. Only the secondary stack slides; the shared
-    // header and shortcuts keep their existing geometry.
+    BOOL fullScreen = ApolloDuoAccountShowsFullScreen(pages.count);
+    if (fullScreen != state.host.accountFullScreen) {
+        ApolloDuoAccountChangeLayout(state, pages, before, animate, forgetForward,
+                                     fullScreen ? ApolloDuoAccountTransitionPush : ApolloDuoAccountTransitionPop);
+        return;
+    }
+    if (sectionSwitch && fullScreen) {
+        ApolloDuoAccountChangeLayout(state, pages, before, animate, forgetForward, ApolloDuoAccountTransitionReplace);
+        return;
+    }
+    // Within the full-screen stack (a link opened from a section, or Back to
+    // it), Apollo's own push and pop animate the page.
     state.host.pendingAccountDetail = @(pages.count > 1);
     [UIView performWithoutAnimation:^{
         [surface setNeedsLayout];
@@ -5980,11 +6432,11 @@ static void ApolloDuoAccountSetPagesAnimated(ApolloDuoSplitState *state, NSArray
     // UINavigationController selects a pop when the destination is already in
     // the stack and a push for a new shortcut. Keep Apollo's animator/delegate.
     BOOL animated = animate && surface.window && !UIAccessibilityIsReduceMotionEnabled();
-    NSArray *before = state.secondary.viewControllers;
     [state.secondary setViewControllers:pages animated:animated];
     if (forgetForward) ApolloDuoSplitForgetForward(state.secondary, before);
     state.host.pendingAccountDetail = nil;
     [state.secondary setNavigationBarHidden:pages.count == 1 animated:animated];
+    ApolloDuoAccountSyncSidebar(state, pages, state.secondary.transitionCoordinator);
 }
 
 static void ApolloDuoAccountSetPages(ApolloDuoSplitState *state, NSArray<UIViewController *> *pages) {
@@ -6006,9 +6458,11 @@ static NSInteger ApolloDuoGallerySidebarAction(BOOL galleryOnTop, BOOL sidebarVi
 }
 
 static void ApolloDuoSplitSyncGallerySidebar(ApolloDuoSplitState *state) {
-    // Posts keeps galleries on its feed stack, which already spans the width.
+    // Posts keeps galleries on its feed stack, which already spans the width,
+    // as Account's pages above the profile do.
     // An interactive Back can still be cancelled; its didShow settles it.
     if (!state.split || state.feed || state.changing || state.secondary.transitionCoordinator.isInteractive) return;
+    if ([state.kind isEqualToString:@"account"]) return;
     UISplitViewController *split = state.split;
     BOOL gallery = [state.secondary.topViewController isKindOfClass:ApolloGalleryViewController.class];
     NSInteger action = ApolloDuoGallerySidebarAction(gallery,
@@ -6024,16 +6478,33 @@ static void ApolloDuoSplitSyncGallerySidebar(ApolloDuoSplitState *state) {
 }
 
 static void ApolloDuoAccountSelect(ApolloDuoSplitState *state, NSString *title) {
-    if (!state.split || state.changing) return;
+    if (!state.split || state.changing || state.host.accountTransitioning) return;
     if ([title isEqualToString:@"Overview"]) {
         ApolloDuoAccountSetPages(state, @[state.root]);
         return;
     }
+    NSArray<UIViewController *> *pages = state.secondary.viewControllers;
+    UIViewController *current = pages.count > 1 ? pages[1] : nil;
+    if (current && [ApolloDuoAccountSectionTitleOf(state, current) isEqualToString:title]) {
+        // The section showing: back to its list, or nothing to do.
+        if (pages.count > 2) ApolloDuoAccountSetPages(state, @[state.root, current]);
+        return;
+    }
+    // A section seen earlier this visit comes back as it was left.
+    UIViewController *remembered = ApolloDuoAccountRememberedSection(state, title);
+    if (remembered) {
+        ApolloLog(@"[DuoAccount] reusing %@", title);
+        state.accountSectionSwitch = current != nil;
+        ApolloDuoAccountSetPages(state, @[state.root, remembered]);
+        return;
+    }
     state.selectingAccountShortcut = YES;
+    state.selectingAccountTitle = title;
     if ([title isEqualToString:@"Hidden & Deleted"]) ApolloHiddenContentPresentFromProfile(state.root);
     else if ([title isEqualToString:@"Recently Read"]) ApolloRecentlyReadPresentFromViewController(state.root);
     else ApolloDuoSplitSelectRow(state.root, [NSSet setWithObject:title]);
     state.selectingAccountShortcut = NO;
+    state.selectingAccountTitle = nil;
     [state.host.view setNeedsLayout];
 }
 
@@ -6457,6 +6928,9 @@ static void ApolloDuoSplitOpen(ApolloDuoSplitState *state) {
         actionsItem.standardAppearance = clear;
         actionsItem.scrollEdgeAppearance = clear;
         actionsItem.compactAppearance = clear;
+        // A page carried over from the cover display (or a fold) keeps
+        // filling the display; the profile layout returns with Back.
+        if (detail.count) ApolloDuoAccountApplyFullScreen(state, YES);
     } else {
         [split setViewController:state.primary forColumn:UISplitViewControllerColumnPrimary];
         [split setViewController:state.secondary forColumn:UISplitViewControllerColumnSecondary];
@@ -6601,6 +7075,11 @@ static void ApolloDuoSplitClose(ApolloDuoSplitState *state, BOOL preserveDetail)
         [state.feed setViewControllers:@[] animated:NO];
     }
     if ([state.kind isEqualToString:@"account"]) {
+        // The single column has no edge tab: give its pages their width back.
+        [state.host.accountSidebar remove];
+        state.host.accountSidebar = nil;
+        for (UIViewController *page in detail) ApolloDuoSetAccountTabInset(page, 0, NO);
+        state.host.accountTransitioning = NO;
         NSMutableArray *pages = [detail mutableCopy];
         [pages removeObjectIdenticalTo:state.root];
         detail = pages;
@@ -7011,7 +7490,8 @@ static BOOL ApolloDuoAccountBeginForwardDrag(UINavigationController *navigation)
     BOOL splitPage = NO;
     UIViewController *page = ApolloDuoAccountForwardPage(state, &splitPage);
     NSArray<UIViewController *> *pages = state.secondary.viewControllers;
-    CGRect rect = ApolloDuoAccountDetailRect(state);
+    // From the profile, the page comes back across the whole display.
+    CGRect rect = pages.count == 1 ? state.host.view.bounds : ApolloDuoAccountDetailRect(state);
     __weak ApolloDuoSplitState *weakState = state;
     return ApolloDuoSplitBeginCoverDrag(state, rect, ApolloDuoPagePictureView(page, state.host.view, rect), YES, YES,
                                         ^(UIView *leftPicture) {
@@ -7179,6 +7659,19 @@ static BOOL ApolloDuoSplitHasDeferredPresentationInWindow(UIWindow *window) {
 - (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion {
     UIWindow *window = ((UIViewController *)self).viewIfLoaded.window
         ?: ((UIViewController *)self).presentingViewController.viewIfLoaded.window;
+    ApolloDuoSplitState *awaiting = sDuoAccountTabAwaitingDismissal;
+    if (awaiting) {
+        // Bring the section's edge tab back once nothing covers it.
+        void (^original)(void) = completion;
+        __weak ApolloDuoSplitState *weakAwaiting = awaiting;
+        completion = ^{
+            if (original) original();
+            ApolloDuoSplitState *live = weakAwaiting;
+            if (!live || live.host.presentedViewController) return;
+            if (sDuoAccountTabAwaitingDismissal == live) sDuoAccountTabAwaitingDismissal = nil;
+            ApolloDuoAccountSyncSidebar(live, nil, nil);
+        };
+    }
     if (!ApolloDuoSplitHasDeferredPresentationInWindow(window)) {
         %orig(animated, completion);
         return;
@@ -7792,6 +8285,10 @@ static BOOL ApolloDuoSplitRoutePush(UINavigationController *nav, UIViewControlle
     }
     state.needsDefault = NO;
     if ([state.kind isEqualToString:@"account"]) {
+        // A shortcut's page replaces whichever section was showing, so Back
+        // from any of them returns straight to the profile.
+        ApolloDuoAccountTagSection(page, state.selectingAccountTitle);
+        state.accountSectionSwitch = state.secondary.viewControllers.count > 1;
         ApolloDuoAccountSetPages(state, @[state.root, page]);
     } else {
         BOOL searchSubreddit = [state.kind isEqualToString:@"search"]
@@ -8155,6 +8652,12 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
     }
     if (!native && state.split && !state.changing && [state.kind isEqualToString:@"account"]
         && self == state.secondary && detail.viewControllers.count > 1) {
+        // Back with the profile sidebar open (a keyboard's, VoiceOver's)
+        // closes the sidebar first.
+        if (animated && state.host.accountSidebar.panelVisible) {
+            [state.host.accountSidebar closeAnimated:YES];
+            return nil;
+        }
         UIViewController *page = detail.topViewController;
         ApolloDuoAccountPop(state, animated);
         return page;
@@ -8173,6 +8676,9 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
     [state.host.viewIfLoaded setNeedsLayout];
     if (self == state.feed) ApolloDuoFeedRailFollowNavigation(state.host);
     if (self == state.secondary) ApolloDuoSplitSyncGallerySidebar(state);
+    // Apollo's own Back onto a section brings its tab in with the page.
+    if (self == state.secondary && state.split && [state.kind isEqualToString:@"account"])
+        ApolloDuoAccountSyncSidebar(state, nil, ((UINavigationController *)self).transitionCoordinator);
     ApolloDuoSplitScheduleUpdate();
     return page;
 }
@@ -8180,8 +8686,20 @@ static void ApolloDuoInstallListReselectionGuard(Class listClass) {
     ApolloDuoSplitRememberSettings(self);
     UINavigationController *detail = ApolloDuoSplitDetailNavigation(self);
     if (detail != self) return [detail popToRootViewControllerAnimated:animated];
-    NSArray *pages = %orig(animated);
     ApolloDuoSplitState *state = ApolloDuoSplitStateForNavigation(self, NO);
+    NSArray<UIViewController *> *stack = ((UINavigationController *)self).viewControllers;
+    if (state.split && !state.changing && [state.kind isEqualToString:@"account"] && self == state.secondary
+        && stack.count > 1 && !ApolloDuoSplitNativeBackActive(self)) {
+        // Back to the profile itself (the Account tab reselected): its own
+        // layout comes back with it.
+        ApolloLog(@"[DuoAccount] back to the profile from %lu pages", (unsigned long)stack.count);
+        [state.host.accountSidebar closeAnimated:NO];
+        state.accountForwardPage = nil;
+        state.accountForwardStack = nil;
+        ApolloDuoAccountSetPagesAnimated(state, @[state.root], animated, YES);
+        return [stack subarrayWithRange:NSMakeRange(1, stack.count - 1)];
+    }
+    NSArray *pages = %orig(animated);
     if (self == state.feed) ApolloDuoFeedRailFollowNavigation(state.host);
     if (self == state.secondary) ApolloDuoSplitSyncGallerySidebar(state);
     ApolloDuoSplitScheduleUpdate();

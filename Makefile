@@ -96,6 +96,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloDeviceDisplayHooks.xm \
     $(SRC_DIR)/ApolloDuoSplitView.xm \
     $(SRC_DIR)/ApolloDuoAccount.m \
+    $(SRC_DIR)/ApolloDuoAccountNavigation.m \
+    $(SRC_DIR)/ApolloDuoAccountSidebar.m \
     $(SRC_DIR)/ApolloDuoRailCore.m \
     $(SRC_DIR)/ApolloDuoNavigationGestures.m \
     $(SRC_DIR)/ApolloDuoSplitDivider.m \

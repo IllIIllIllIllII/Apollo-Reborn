@@ -58,20 +58,22 @@ static NSUInteger const ApolloInlineAvatarMaxActiveInfoRequests = 10;
 static NSUInteger const ApolloInlineAvatarMaxBindAttempts = 4;
 static NSUInteger const ApolloInlineAvatarLogLimit = 16;
 
-// Immersive's identity and stats have separate horizontal regions. Social
-// links may fill the space after the avatar up to the stats, even though the
-// username uses a narrower column. Measurement and layout share these edges
-// so wrapping cannot reserve one height and then render at another width.
+// A landscape name shrinks this far on one line before it wraps to a second.
+static const CGFloat ApolloProfileDuoNameMinimumScale = 0.65;
+
+// Immersive's identity and stats have separate horizontal regions.
 static CGFloat ApolloProfileDuoStatsLeadingEdge(CGFloat width) {
     CGFloat identityRight = 24 + MAX(240, width * 0.43 - 48);
     return MAX(width * 0.51, identityRight + 24);
 }
 
-static CGFloat ApolloProfileDuoImmersiveSocialWidth(CGFloat width, CGFloat trailingInset) {
+// The name, handle, social links and Follow/Message share the space after the
+// avatar up to the shortcut column's edge, where an open page clips the header.
+// Measurement and layout share it so wrapping cannot reserve one height and
+// then render at another width.
+static CGFloat ApolloProfileDuoImmersiveIdentityWidth(CGFloat sidebarWidth) {
     CGFloat nameX = 24 + 108 + 20;
-    CGFloat contentRight = width - MAX(24, trailingInset);
-    CGFloat socialRight = MIN(contentRight, ApolloProfileDuoStatsLeadingEdge(width) - 24);
-    return MAX(0, socialRight - nameX);
+    return MAX(0, sidebarWidth - 20 - nameX);
 }
 
 static const void *kApolloAvatarTextNodeKey = &kApolloAvatarTextNodeKey;
@@ -1315,6 +1317,34 @@ static UIFont *ApolloProfileClassicNameFont(void) {
     return [self apollo_layoutBodyForLayout:identity apply:NO] + ApolloIdentityHeaderBottomPadding();
 }
 
+// Height of the landscape name beside the avatar. A name that would shrink
+// past the label's minimum scale on one line wraps to a second one instead.
+- (CGFloat)apollo_duoNameHeightForWidth:(CGFloat)nameWidth {
+    NSString *name = self.displayNameLabel.text;
+    if (!name.length || nameWidth <= 0) return 34;
+    UIFont *font = ApolloIdentityHeaderNameFont();
+    CGFloat oneLine = ceil([name sizeWithAttributes:@{NSFontAttributeName: font}].width);
+    if (oneLine * ApolloProfileDuoNameMinimumScale <= nameWidth) return 34;
+    return 34 + ceil(font.lineHeight);
+}
+
+// The dashboard's shortcut column. Its header clips to this column whenever a
+// page is open beside it, so identity controls must end inside it.
+- (CGFloat)apollo_duoSidebarWidthForWidth:(CGFloat)width {
+    CGFloat sidebarWidth = width / 3;
+    for (UIResponder *responder = self.nextResponder; responder; responder = responder.nextResponder) {
+        if (![responder isKindOfClass:UIViewController.class]) continue;
+        for (UIViewController *child in ((UIViewController *)responder).childViewControllers) {
+            if (![child isKindOfClass:UISplitViewController.class]) continue;
+            UISplitViewController *split = (id)child;
+            UIView *primary = [split viewControllerForColumn:UISplitViewControllerColumnPrimary].viewIfLoaded;
+            sidebarWidth = primary.bounds.size.width > 0 ? primary.bounds.size.width : split.primaryColumnWidth;
+        }
+        break;
+    }
+    return sidebarWidth;
+}
+
 // Compact uses the same identity arrangement as the portrait header. Scale the
 // banner's rectangle from the inner display's portrait width so AspectFill
 // keeps the same crop after rotation, rather than zooming into a 104pt strip.
@@ -1335,17 +1365,7 @@ static UIFont *ApolloProfileClassicNameFont(void) {
     identity.avatarFrame.origin.y += topGap;
     identity.nameFrame.origin.y += topGap;
     identity.subnameFrame.origin.y += topGap;
-    CGFloat sidebarWidth = width / 3;
-    for (UIResponder *responder = self.nextResponder; responder; responder = responder.nextResponder) {
-        if (![responder isKindOfClass:UIViewController.class]) continue;
-        for (UIViewController *child in ((UIViewController *)responder).childViewControllers) {
-            if (![child isKindOfClass:UISplitViewController.class]) continue;
-            UISplitViewController *split = (id)child;
-            UIView *primary = [split viewControllerForColumn:UISplitViewControllerColumnPrimary].viewIfLoaded;
-            sidebarWidth = primary.bounds.size.width > 0 ? primary.bounds.size.width : split.primaryColumnWidth;
-        }
-        break;
-    }
+    CGFloat sidebarWidth = [self apollo_duoSidebarWidthForWidth:width];
     // The Duo dashboard keeps shortcuts on the physical left. Keep every
     // identity control in that column even when a detail page clips the header
     // to it, and don't mix portrait's RTL origin with this two-column layout.
@@ -1437,11 +1457,11 @@ static UIFont *ApolloProfileClassicNameFont(void) {
     if (!sProfileHeaderImmersive) {
         return [self apollo_layoutDuoCompactForWidth:width apply:NO];
     }
-    CGFloat socialWidth = ApolloProfileDuoImmersiveSocialWidth(width, self.safeAreaInsets.right);
+    CGFloat socialWidth = ApolloProfileDuoImmersiveIdentityWidth([self apollo_duoSidebarWidthForWidth:width]);
     CGFloat socialHeight = [self apollo_socialHeightForBodyWidth:socialWidth];
     BOOL hasSubname = !self.usernameLabel.hidden && self.usernameLabel.text.length > 0;
     CGFloat groupTop = self.showsUserActions ? 76 : 108;
-    CGFloat identityBottom = groupTop + 34 + (hasSubname ? 24 : 0)
+    CGFloat identityBottom = groupTop + [self apollo_duoNameHeightForWidth:socialWidth] + (hasSubname ? 24 : 0)
         + (socialHeight > 0 ? 10 + socialHeight : 0);
     CGFloat contentBottom = MAX(groupTop + 108, identityBottom);
     if (self.showsUserActions) contentBottom += 12 + ApolloProfileActionsRowHeight();
@@ -1463,14 +1483,7 @@ static UIFont *ApolloProfileClassicNameFont(void) {
             return;
         }
         CGFloat contentRight = width - MAX(24, self.safeAreaInsets.right);
-        CGFloat sidebarWidth = width / 3;
-        for (UIResponder *responder = self.nextResponder; responder; responder = responder.nextResponder) {
-            if (![responder isKindOfClass:UIViewController.class]) continue;
-            for (UIViewController *child in ((UIViewController *)responder).childViewControllers) {
-                if ([child isKindOfClass:UISplitViewController.class]) sidebarWidth = ((UISplitViewController *)child).primaryColumnWidth;
-            }
-            break;
-        }
+        CGFloat sidebarWidth = [self apollo_duoSidebarWidthForWidth:width];
         self.backgroundColor = ApolloThemePageBackgroundColor() ?: UIColor.systemBackgroundColor;
         self.detailsBackgroundView.hidden = YES;
         self.bannerImageView.hidden = native || !sProfileShowBanner;
@@ -1491,11 +1504,13 @@ static UIFont *ApolloProfileClassicNameFont(void) {
         CGFloat identityX = 24;
         CGFloat avatarSize = 108;
         CGFloat nameX = native ? identityX : identityX + avatarSize + 20;
-        CGFloat nameWidth = MAX(0, identityX + identityWidth - nameX);
-        CGFloat socialWidth = native ? nameWidth : ApolloProfileDuoImmersiveSocialWidth(width, self.safeAreaInsets.right);
+        CGFloat nameWidth = native ? MAX(0, identityX + identityWidth - nameX)
+            : ApolloProfileDuoImmersiveIdentityWidth(sidebarWidth);
+        CGFloat socialWidth = nameWidth;
         CGFloat socialHeight = native ? 0 : [self apollo_socialHeightForBodyWidth:socialWidth];
         BOOL hasSubname = !self.usernameLabel.hidden && self.usernameLabel.text.length > 0;
-        CGFloat nameHeight = 34 + (hasSubname ? 24 : 0);
+        CGFloat nameLineHeight = native ? 34 : [self apollo_duoNameHeightForWidth:nameWidth];
+        CGFloat nameHeight = nameLineHeight + (hasSubname ? 24 : 0);
         CGFloat groupTop = native ? 100 : (self.showsUserActions ? 76 : 108);
         CGRect avatar = CGRectMake(identityX, groupTop, avatarSize, avatarSize);
         self.avatarBorderView.frame = avatar;
@@ -1506,10 +1521,10 @@ static UIFont *ApolloProfileClassicNameFont(void) {
         self.displayNameLabel.textAlignment = NSTextAlignmentLeft;
         self.usernameLabel.textAlignment = NSTextAlignmentLeft;
         self.displayNameLabel.adjustsFontSizeToFitWidth = YES;
-        self.displayNameLabel.minimumScaleFactor = 0.65;
+        self.displayNameLabel.minimumScaleFactor = ApolloProfileDuoNameMinimumScale;
         self.displayNameLabel.baselineAdjustment = UIBaselineAdjustmentAlignCenters;
-        CGFloat titleWidth = MAX(nameWidth, width * 0.51 - 24 - nameX);
-        self.displayNameLabel.frame = CGRectMake(nameX, groupTop, titleWidth, 34);
+        self.displayNameLabel.numberOfLines = nameLineHeight > 34 ? 2 : 1;
+        self.displayNameLabel.frame = CGRectMake(nameX, groupTop, nameWidth, nameLineHeight);
         if (native) {
             // Align with the shortcut column, even while the detail pane is
             // showing another page and clips the right half of this header.
@@ -1519,7 +1534,7 @@ static UIFont *ApolloProfileClassicNameFont(void) {
             self.displayNameLabel.frame = CGRectMake(24, groupTop, MAX(0, sidebarWidth - 48),
                                                       MAX(40, self.displayNameLabel.font.lineHeight));
         }
-        self.usernameLabel.frame = CGRectMake(nameX, groupTop + 36, nameWidth, 20);
+        self.usernameLabel.frame = CGRectMake(nameX, groupTop + nameLineHeight + 2, nameWidth, 20);
         CGFloat socialY = groupTop + nameHeight + (socialHeight > 0 ? 10 : 0);
         // A zero-height strip still draws its unclipped children. Apply the same
         // explicit visibility contract as the regular profile and its preview.
@@ -1815,7 +1830,9 @@ static UIFont *ApolloProfileClassicNameFont(void) {
     self.lastProfileInfoSignature = infoSignature;
     self.contentGeneration++;
     CGFloat layoutWidth = self.bounds.size.width > 1.0 ? self.bounds.size.width : self.window.bounds.size.width;
-    CGFloat previousHeight = [self preferredHeightForWidth:layoutWidth];
+    // The landscape dashboard measures its own header, whose name may wrap.
+    CGFloat previousHeight = self.duoLandscape ? [self duoHeaderHeightForWidth:layoutWidth]
+        : [self preferredHeightForWidth:layoutWidth];
     NSString *displayName = self.duoLandscape && !sShowDetailedProfiles ? username
         : (info.displayName.length > 0 ? info.displayName : username);
     // "corderjones" + "u/corderjones" is the same string twice — drop the handle
@@ -1894,7 +1911,8 @@ static UIFont *ApolloProfileClassicNameFont(void) {
     // Same for the badge-book band (previews earned achievements/trophies).
     self.badgeBookView.username = username;
     [self setNeedsLayout];
-    CGFloat updatedHeight = [self preferredHeightForWidth:layoutWidth];
+    CGFloat updatedHeight = self.duoLandscape ? [self duoHeaderHeightForWidth:layoutWidth]
+        : [self preferredHeightForWidth:layoutWidth];
     if (self.heightInvalidationBlock && fabs(updatedHeight - previousHeight) > 0.5) {
         self.heightInvalidationBlock();
     }
@@ -3804,6 +3822,22 @@ static void ApolloProfileRestorePendingDuoTop(UIViewController *profile) {
 
 CGFloat ApolloDuoAccountHeaderHeight(UIView *header, CGFloat width) {
     return [(ApolloProfileHeaderView *)header duoHeaderHeightForWidth:width];
+}
+
+UIImage *ApolloDuoAccountHeaderAvatar(UIView *header) {
+    if (![header isKindOfClass:ApolloProfileHeaderView.class]) return nil;
+    ApolloProfileHeaderView *profileHeader = (ApolloProfileHeaderView *)header;
+    // Whichever the header shows; before the real one loads that is its own
+    // placeholder, so the image stays the same shape throughout.
+    if (!profileHeader.snoovatarImageView.hidden && profileHeader.snoovatarImageView.image)
+        return profileHeader.snoovatarImageView.image;
+    return profileHeader.avatarImageView.image;
+}
+
+NSString *ApolloDuoAccountHeaderName(UIView *header) {
+    if (![header isKindOfClass:ApolloProfileHeaderView.class]) return nil;
+    ApolloProfileHeaderView *profileHeader = (ApolloProfileHeaderView *)header;
+    return profileHeader.displayNameLabel.text.length ? profileHeader.displayNameLabel.text : profileHeader.username;
 }
 
 BOOL ApolloDuoAccountProfileIsHosted(UIViewController *profile) {

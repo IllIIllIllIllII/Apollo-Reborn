@@ -123,12 +123,21 @@ static void ApolloDuoCollectProfileIcons(id node, NSMutableDictionary *images) {
     }
     // Other profiles expose a different native menu (for example Multireddits
     // instead of private Saved/vote history). Keep only their real actions.
-    NSArray *order = @[@"Posts", @"Comments", @"Saved", @"Hidden & Deleted", @"Upvoted", @"Downvoted", @"Recently Read", @"Friends", @"Hidden", @"Multireddits"];
+    NSArray *order = @[@"Posts", @"Comments", @"Saved", @"Hidden & Deleted", @"Upvoted", @"Downvoted", @"Recently Read", @"Friends", @"Hidden", @"Multireddits", @"Trophies"];
     NSMutableArray *available = [NSMutableArray array];
     for (NSString *title in order) if (_images[title]) [available addObject:title];
     _shortcuts = available;
     ApolloDuoAccountUpdateEmptyOverview(self.profileTable);
     [self updateTheme];
+}
+- (NSArray<NSString *> *)offeredShortcuts {
+    [self loadViewIfNeeded];
+    [self refreshProfileMenu];
+    NSArray<NSString *> *titles = _shortcuts ?: @[];
+    return _images[@"Moderator Zone"] ? [titles arrayByAddingObject:@"Moderator Zone"] : titles;
+}
+- (NSDictionary<NSString *, UIImage *> *)shortcutImages {
+    return [_images copy] ?: @{};
 }
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
