@@ -189,6 +189,13 @@ static CGFloat ApolloDuoClamp01(CGFloat value) {
     _identityFill.userInteractionEnabled = NO;
     _identityFill.backgroundColor = UIColor.tertiarySystemFillColor;
     _identityFill.layer.cornerCurve = kCACornerCurveContinuous;
+    if (@available(iOS 26.0, *)) {
+        // Its top corners follow the panel's (also while the tab morphs);
+        // the bottom ones match the rows beneath it.
+        _identityFill.cornerConfiguration = [UICornerConfiguration
+            configurationWithUniformTopRadius:[UICornerRadius containerConcentricRadiusWithMinimum:12]
+                          uniformBottomRadius:[UICornerRadius fixedRadius:12]];
+    }
     [_identity addSubview:_identityFill];
 
     _avatarSlot = [UIView new];
@@ -543,7 +550,10 @@ static CGFloat ApolloDuoClamp01(CGFloat value) {
         [self->_panelContent layoutIfNeeded];
         CGRect slot = [self->_avatarSlot.superview convertRect:self->_avatarSlot.frame toView:self->_panelContent];
         self->_openAvatarFrame = CGRectOffset(slot, CGRectGetMinX(self->_geometry.panel), CGRectGetMinY(self->_geometry.panel));
-        self->_identityFill.layer.cornerRadius = MAX(12, self->_geometry.panelRadius - 8);
+        if (@available(iOS 26.0, *)) {
+        } else {
+            self->_identityFill.layer.cornerRadius = MAX(12, self->_geometry.panelRadius - 8);
+        }
         self->_panelContent.transform = transform;
         if (!self->_animator && !self->_dragging) [self applyProgress:self->_progress];
     }];
