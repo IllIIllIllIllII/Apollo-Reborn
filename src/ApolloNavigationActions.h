@@ -11,6 +11,9 @@ UIView *ApolloNavigationActionsMenuSourceView(UIView *action);
 // YES while the trailing Duo rail publishes `button` (a control inside Apollo's
 // composite actions) as one of its generated native items.
 BOOL ApolloNavigationActionsDuoMirrorsButton(UINavigationItem *item, UIView *button);
+// A native rail item that mirrors `button` (image, menu, action) the way the
+// feed's sort reaches the trailing Duo rail.
+UIBarButtonItem *ApolloNavigationActionsDuoRailItem(UIButton *button);
 
 // Defers measurement, so calling from a layout callback is safe.
 void ApolloNavigationActionsRefresh(UINavigationBar *navigationBar);
