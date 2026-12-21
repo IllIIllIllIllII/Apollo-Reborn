@@ -55,7 +55,7 @@
     },
     {
       "id": "christmas", "title": "Christmas", "start": "12-01", "end": "12-25",
-      "iconIDs": ["LG-ye-snow-guardian", "sir-yule-treemas", "LG-george", "santapollo", "under-the-tree",
+      "iconIDs": ["LG-ye-snow-guardian", "sir-yule-treemas", "LG-george", "LG-santapollo", "under-the-tree",
                   "under-the-tree-ii", "under-the-tree-iii",
                   "helios-8-bit-noel", "helios-silent-night", "helios-frostbite",
                   "LG-north-pole", "LG-special-delivery", "LG-fossil-noel", "LG-sleigh-ride", "LG-polar-lights"]
@@ -67,7 +67,6 @@
     { "id": "demogorgon",          "displayName": "Demogorgon",          "designer": "Matthew Skiles",                    "standardPack": "ultra",     "nativeRow": 21 },
     { "id": "apolloween",          "displayName": "Apollowe'en",         "designer": "Anthony Piraino (The Iconfactory)", "standardPack": "ultra",     "nativeRow": 23 },
     { "id": "gordon-ramesses",     "displayName": "Gordon Ramesses",     "designer": "Matthew Skiles",                    "standardPack": "ultra",     "nativeRow": 35 },
-    { "id": "santapollo",          "displayName": "Santapollo",          "designer": "Matthew Skiles",                    "standardPack": "ultra",     "nativeRow": 37 },
     { "id": "frankenpollo",        "displayName": "Frankenpollo",        "designer": "Matthew Skiles",                    "standardPack": "ultra",     "nativeRow": 54 },
     { "id": "under-the-tree",      "displayName": "Under the Tree",      "designer": "Qi Sandor",                         "standardPack": "ultra",     "nativeRow": 56 },
     { "id": "poe-the-space-ghost", "displayName": "Poe the Space Ghost", "designer": "hinkeroniarts",                     "standardPack": "community", "nativeRow": 2 },
@@ -135,6 +134,10 @@
     { "id": "LG-eap",                   "displayName": "Icons Drop Test",     "designer": "IllIIllIllIllII", "group": "classics" },
     { "id": "LG-ye-snow-guardian",      "displayName": "Ye Snow Guardian",    "designer": "Qi Sandor",       "group": "classics" },
     { "id": "LG-george",                "displayName": "Gingerbread George",  "designer": "Qi Sandor",       "group": "classics" },
+    { "id": "LG-santapollo",            "displayName": "Santapollo",          "designer": "Matthew Skiles",  "group": "classics" },
+    { "id": "LG-hyper-suit-4000",       "displayName": "Hyper Suit 4000",     "designer": "Piraino, Maheux (The Iconfactory)", "group": "classics" },
+    { "id": "LG-floaty-boy",            "displayName": "Floaty Boy",          "designer": "01davi",          "group": "classics" },
+    { "id": "LG-rimuru",                "displayName": "Rimuru",              "designer": "StevSarm",        "group": "classics" },
     { "id": "LG-north-pole",            "displayName": "North Pole",             "designer": "IllIIllIllIllII", "group": "classics" },
     { "id": "LG-special-delivery",      "displayName": "Special Delivery",       "designer": "IllIIllIllIllII", "group": "classics" },
     { "id": "LG-fossil-noel",           "displayName": "Fossil Noel",            "designer": "IllIIllIllIllII", "group": "classics" },
