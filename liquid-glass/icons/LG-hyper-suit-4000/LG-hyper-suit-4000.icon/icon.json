@@ -24,6 +24,23 @@
           "name": "7_eyes"
         },
         {
+          "image-name": "6_inner_reflection.png",
+          "name": "Charcoal highlight",
+          "glass": false,
+          "opacity-specializations": [
+            {
+              "value": 0
+            },
+            {
+              "appearance": "dark",
+              "value": 0.065
+            }
+          ],
+          "fill": {
+            "solid": "extended-gray:1.00000,1.00000"
+          }
+        },
+        {
           "name": "6_inner_reflection",
           "image-name": "6_inner_reflection.png",
           "glass": false,
