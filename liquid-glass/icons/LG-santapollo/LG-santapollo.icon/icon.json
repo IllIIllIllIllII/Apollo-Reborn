@@ -1,0 +1,121 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.09804,0.07843,0.20000,1.00000",
+          "display-p3:0.25490,0.13725,0.33725,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": "system-dark"
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "10_pompom.png",
+          "name": "10_pompom"
+        },
+        {
+          "glass": false,
+          "image-name": "9_trim.png",
+          "name": "9_trim"
+        },
+        {
+          "glass": false,
+          "image-name": "8_hat.png",
+          "name": "8_hat"
+        },
+        {
+          "glass": false,
+          "image-name": "7_nose.png",
+          "name": "7_nose"
+        },
+        {
+          "glass": false,
+          "image-name": "6_moustache.png",
+          "name": "6_moustache"
+        },
+        {
+          "glass": false,
+          "image-name": "5_eyes.png",
+          "name": "5_eyes"
+        },
+        {
+          "glass": false,
+          "image-name": "4_face.png",
+          "name": "4_face"
+        },
+        {
+          "glass": false,
+          "image-name": "3_beard.png",
+          "name": "3_beard"
+        },
+        {
+          "glass": false,
+          "image-name": "2_earpieces.png",
+          "name": "2_earpieces"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.45
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    },
+    {
+      "layers": [
+        {
+          "name": "1_flakes",
+          "image-name": "1_flakes.png",
+          "glass": false,
+          "opacity-specializations": [
+            {
+              "value": 0
+            },
+            {
+              "appearance": "dark",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "image-name": "1_sky.png",
+          "name": "1_sky",
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

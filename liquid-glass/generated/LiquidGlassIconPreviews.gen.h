@@ -81,6 +81,10 @@ static const LGIconRowEntry kLGGroupEntries_classics[] = {
     { "LG-eap", "Icons Drop Test", "IllIIllIllIllII", -1 },
     { "LG-ye-snow-guardian", "Ye Snow Guardian", "Qi Sandor", -1 },
     { "LG-george", "Gingerbread George", "Qi Sandor", -1 },
+    { "LG-santapollo", "Santapollo", "Matthew Skiles", -1 },
+    { "LG-hyper-suit-4000", "Hyper Suit 4000", "Piraino, Maheux (The Iconfactory)", -1 },
+    { "LG-floaty-boy", "Floaty Boy", "01davi", -1 },
+    { "LG-rimuru", "Rimuru", "StevSarm", -1 },
     { "LG-north-pole", "North Pole", "IllIIllIllIllII", -1 },
     { "LG-special-delivery", "Special Delivery", "IllIIllIllIllII", -1 },
     { "LG-fossil-noel", "Fossil Noel", "IllIIllIllIllII", -1 },
@@ -147,7 +151,7 @@ static const char *const kLGGroupCover_concepts[] = {
 
 static const LGIconGroupDef kLGIconGroups[] = {
     { "original", "Apollo", "The original Apollo icon in Liquid Glass, crafted by the community.", kLGGroupEntries_original, 10, kLGGroupCover_original, 3 },
-    { "classics", "Classics", "Dozens of colorful variants and one-off designs from the original Apollo app, recreated in Liquid Glass.", kLGGroupEntries_classics, 53, kLGGroupCover_classics, 3 },
+    { "classics", "Classics", "Dozens of colorful variants and one-off designs from the original Apollo app, recreated in Liquid Glass.", kLGGroupEntries_classics, 57, kLGGroupCover_classics, 3 },
     { "helios", "Helios", "Icons inspired by the Hyper Suit 4000 icon from Apollo, and the Modern icons by paulo1manso.", kLGGroupEntries_helios, 16, kLGGroupCover_helios, 3 },
     { "concepts", "Concepts", "A mix of standalone icon concepts, including small thematic sets too short for their own pack.", kLGGroupEntries_concepts, 11, kLGGroupCover_concepts, 3 },
 };
@@ -183,14 +187,13 @@ static const LGNativeIconEntry kLGNativeIcons[] = {
     { "demogorgon", "Demogorgon", "Matthew Skiles", "ultra", 21 },
     { "apolloween", "Apollowe'en", "Anthony Piraino (The Iconfactory)", "ultra", 23 },
     { "gordon-ramesses", "Gordon Ramesses", "Matthew Skiles", "ultra", 35 },
-    { "santapollo", "Santapollo", "Matthew Skiles", "ultra", 37 },
     { "frankenpollo", "Frankenpollo", "Matthew Skiles", "ultra", 54 },
     { "under-the-tree", "Under the Tree", "Qi Sandor", "ultra", 56 },
     { "poe-the-space-ghost", "Poe the Space Ghost", "hinkeroniarts", "community", 2 },
     { "murica", "America!", "", "sekrit", 4 },
     { "usa2", "Super America", "", "sekrit", 5 },
 };
-static const size_t kLGNativeIconCount = 11;
+static const size_t kLGNativeIconCount = 10;
 
 // Daily Spotlight seasons (icons.json "seasons"). Windows are inclusive
 // Gregorian month/day ranges within one year and never overlap.
@@ -258,7 +261,7 @@ static const char *const kLGSeasonIcons_christmas[] = {
     "LG-ye-snow-guardian",
     "sir-yule-treemas",
     "LG-george",
-    "santapollo",
+    "LG-santapollo",
     "under-the-tree",
     "under-the-tree-ii",
     "under-the-tree-iii",

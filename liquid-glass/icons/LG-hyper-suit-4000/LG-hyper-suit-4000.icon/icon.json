@@ -1,0 +1,167 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.13725,0.24314,0.72157,1.00000",
+          "display-p3:0.19216,0.36863,0.92549,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "extended-gray:0,1.00000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "7_eyes.png",
+          "name": "7_eyes"
+        },
+        {
+          "name": "6_inner_reflection",
+          "image-name": "6_inner_reflection.png",
+          "glass": false,
+          "opacity-specializations": [
+            {
+              "value": 0
+            },
+            {
+              "appearance": "dark",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "name": "6_inner_face",
+          "image-name": "6_inner_face.png",
+          "glass": false,
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "image-name": "6_visor.png",
+          "name": "6_visor",
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "extended-gray:0,1.00000"
+              }
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "image-name": "5_antenna.png",
+          "name": "5_antenna"
+        },
+        {
+          "glass": false,
+          "image-name": "4_helmet.png",
+          "name": "4_helmet"
+        },
+        {
+          "glass": false,
+          "image-name": "3_headset.png",
+          "name": "3_headset"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.45
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    },
+    {
+      "layers": [
+        {
+          "name": "2_halo_night",
+          "image-name": "2_halo_night.png",
+          "glass": false,
+          "opacity-specializations": [
+            {
+              "value": 0
+            },
+            {
+              "appearance": "dark",
+              "value": 0.88
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "image-name": "2_halo.png",
+          "name": "2_halo",
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "name": "1_signal_night",
+          "image-name": "1_signal_night.png",
+          "glass": false,
+          "opacity-specializations": [
+            {
+              "value": 0
+            },
+            {
+              "appearance": "dark",
+              "value": 0.88
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "image-name": "1_signal.png",
+          "name": "1_signal",
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.1
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}

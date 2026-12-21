@@ -412,8 +412,9 @@ static void TestChristmasWeek(void) {
         NSArray<NSString *> *made = Strings(season->iconIDs, season->iconIDCount);
         Require(made.count == 15 && ![made containsObject:@"LG-calico"], @"Christmas has fifteen icons");
         Require([made containsObject:@"LG-george"] && ![made containsObject:@"george"] &&
-                [made containsObject:@"LG-ye-snow-guardian"] && ![made containsObject:@"ye-snow-guardian"],
-                @"Christmas shows the glass Gingerbread George and Ye Snow Guardian, never both versions");
+                [made containsObject:@"LG-ye-snow-guardian"] && ![made containsObject:@"ye-snow-guardian"] &&
+                [made containsObject:@"LG-santapollo"] && ![made containsObject:@"santapollo"],
+                @"Christmas uses only the glass versions of Gingerbread George, Ye Snow Guardian and Santapollo");
         Require(lineup.count == (NSUInteger)kLineupCount,
                 [NSString stringWithFormat:@"Dec %ld still has five cards: %@", (long)date.day, lineup]);
         for (NSString *iconID in lineup) {

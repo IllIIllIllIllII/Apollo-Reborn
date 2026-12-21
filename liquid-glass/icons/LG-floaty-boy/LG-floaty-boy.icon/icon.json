@@ -1,0 +1,110 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "linear-gradient": [
+          "display-p3:0.04706,0.13333,0.25882,1.00000",
+          "display-p3:0.02353,0.08235,0.16471,1.00000"
+        ]
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": "system-dark"
+    }
+  ],
+  "groups": [
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "7_eyes.png",
+          "name": "7_eyes"
+        },
+        {
+          "glass": false,
+          "image-name": "6_visor.png",
+          "name": "6_visor"
+        },
+        {
+          "glass": false,
+          "image-name": "5_shell.png",
+          "name": "5_shell"
+        },
+        {
+          "glass": false,
+          "image-name": "4_beacon.png",
+          "name": "4_beacon"
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.45
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    },
+    {
+      "layers": [
+        {
+          "glass": false,
+          "image-name": "3_halo.png",
+          "name": "3_halo",
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0.78
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "image-name": "2_ripple.png",
+          "name": "2_ripple",
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0.62
+            }
+          ]
+        },
+        {
+          "glass": false,
+          "image-name": "1_signal.png",
+          "name": "1_signal",
+          "opacity-specializations": [
+            {
+              "value": 1
+            },
+            {
+              "appearance": "dark",
+              "value": 0.46
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.18
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0.2
+      }
+    }
+  ],
+  "supported-platforms": {
+    "circles": [
+      "watchOS"
+    ],
+    "squares": "shared"
+  }
+}
