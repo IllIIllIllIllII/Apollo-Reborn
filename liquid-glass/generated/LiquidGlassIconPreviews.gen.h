@@ -81,15 +81,15 @@ static const LGIconRowEntry kLGGroupEntries_classics[] = {
     { "LG-eap", "Icons Drop Test", "IllIIllIllIllII", -1 },
     { "LG-ye-snow-guardian", "Ye Snow Guardian", "Qi Sandor", -1 },
     { "LG-george", "Gingerbread George", "Qi Sandor", -1 },
-    { "LG-santapollo", "Santapollo", "Matthew Skiles", -1 },
-    { "LG-hyper-suit-4000", "Hyper Suit 4000", "Piraino, Maheux (The Iconfactory)", -1 },
-    { "LG-floaty-boy", "Floaty Boy", "01davi", -1 },
-    { "LG-rimuru", "Rimuru", "StevSarm", -1 },
     { "LG-north-pole", "North Pole", "IllIIllIllIllII", -1 },
     { "LG-special-delivery", "Special Delivery", "IllIIllIllIllII", -1 },
     { "LG-fossil-noel", "Fossil Noel", "IllIIllIllIllII", -1 },
     { "LG-sleigh-ride", "Sleigh Ride", "IllIIllIllIllII", -1 },
     { "LG-polar-lights", "Polar Lights", "IllIIllIllIllII", -1 },
+    { "LG-santapollo", "Santapollo", "Matthew Skiles", -1 },
+    { "LG-hyper-suit-4000", "Hyper Suit 4000", "Piraino, Maheux (The Iconfactory)", -1 },
+    { "LG-floaty-boy", "Floaty Boy", "01davi", -1 },
+    { "LG-rimuru", "Rimuru", "StevSarm", -1 },
 };
 
 static const LGIconRowEntry kLGGroupEntries_helios[] = {
