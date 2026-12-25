@@ -1,8 +1,8 @@
 #import <UIKit/UIKit.h>
 
-// Falling snow and snow caps, shared by the 4.2.0 What's New sheet
-// (ApolloWhatsNewSnow) and Holiday Snow (ApolloHolidaySnow). The views ignore
-// touches and accessibility.
+// Falling snow, snow caps and snow drifts, shared by the 4.2.0 What's New
+// sheet (ApolloWhatsNewSnow) and Holiday Snow (ApolloHolidaySnow). The views
+// ignore accessibility, and touches unless they're on a drift's snow.
 //
 // Called from Objective-C++ (.xm), defined in plain ObjC, so the declarations
 // are wrapped in extern "C".
@@ -12,15 +12,16 @@ NS_ASSUME_NONNULL_BEGIN
 extern "C" {
 #endif
 
-// A touch-through view that snows across its bounds. It sizes its emitter on
-// every layout, so folds and rotations keep the snow spanning it. Nothing falls
+// A touch-through view that snows across its bounds. Each new flake starts
+// somewhere across its width as it is then, so folds and rotations keep the
+// snow spanning it. Nothing falls
 // until ApolloSnowStartSnowfall. With Reduce Motion on it stays empty, and
 // switching Reduce Motion on or off while it's wanted clears or restarts it.
 UIView *ApolloSnowMakeSnowfallView(void);
 void ApolloSnowStartSnowfall(UIView *snowfallView);
 // Stops and clears the flakes already falling.
 void ApolloSnowStopSnowfall(UIView *snowfallView);
-// Birth-rate multiplier: 1 is the What's New sheet's density, lower is sparser
+// Flake-rate multiplier: 1 is the What's New sheet's density, lower is sparser
 // and 0 lets the flakes already falling finish with none after them. New
 // flakes come at the new rate at once; the ones on screen fall on as they were.
 void ApolloSnowSetSnowfallDensity(UIView *snowfallView, CGFloat density);
@@ -28,6 +29,11 @@ void ApolloSnowSetSnowfallDensity(UIView *snowfallView, CGFloat density);
 // for a while, so a changed density shows over the whole view straight away.
 // Does nothing unless snow is falling.
 void ApolloSnowRefillSnowfall(UIView *snowfallView);
+// With YES, the snowfall view lands its nearer flakes (and fine snow with
+// them) on the drifts in its window, shows the snowballs a finger knocks off
+// them even while no snow falls, and takes the touches on their snow. Every
+// other touch still passes through it. One per window.
+void ApolloSnowSetSnowfallHostsDrifts(UIView *snowfallView, BOOL hosts);
 
 // Puts a cap of snow on `target`, a rounded rect with the given corner radius:
 // a lumpy mound along its top edge that drapes over the corners and drips a
@@ -51,6 +57,25 @@ void ApolloSnowPlaceCap(UIView *cap, UIView *target);
 void ApolloSnowPlaceCapOverFrame(UIView *cap, UIView *target, CGRect frame);
 // The view a cap sits on.
 UIView *_Nullable ApolloSnowCapTarget(UIView *cap);
+
+// A snow drift: a cap (placed like ApolloSnowAddCap's, and moved by
+// ApolloSnowPlaceCap and friends) whose snow piles up as flakes land on it,
+// settles, is cut through by a finger (knocking up a few snowballs), and
+// slides off the low end when the phone tilts. It starts with a light covering. A hosting snowfall view in its window feeds
+// and touches it; without one it slowly fills back to that covering.
+UIView *ApolloSnowAddDrift(UIView *target, UIView *container, CGFloat cornerRadius, uint32_t seed);
+UIView *ApolloSnowMakeFloatingDrift(CGFloat cornerRadius, uint32_t seed);
+// A floating drift that shows the snow of the drift on whichever target it's
+// placed over, for a moment while one target turns into another: placed again
+// inside an animation block, it morphs from one's snow to the other's. Snow
+// doesn't land on it and touches pass by it.
+UIView *ApolloSnowMakeDriftMirror(CGFloat cornerRadius);
+
+#if APOLLO_SIM_BUILD
+// The simulator has no motion: tilts the drifts as the phone would, gravity
+// along the bar from -1 to 1 (positive slides right). NAN goes back to none.
+void ApolloSnowDebugSetTilt(double tilt);
+#endif
 
 #ifdef __cplusplus
 }

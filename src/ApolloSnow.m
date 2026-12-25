@@ -1,13 +1,16 @@
 // ApolloSnow — falling snow and snow caps, shared by the 4.2.0 What's New
 // sheet (ApolloWhatsNewSnow) and Holiday Snow (ApolloHolidaySnow).
 //
-// Snowfall: the view's own layer is a CAEmitterLayer with a thin rectangle
-// emitter just above its top edge. Three cells: two soft dots that drift slightly left or
-// right as they fall, and a few six-armed flakes that turn slowly. The emitter
-// is sized to the view on every layout, and its birth rate scales with the
+// Snowfall: every flake is its own small layer that a display link moves each
+// frame, a slightly lumpy dot drifting down and swaying a little. Nearer
+// flakes are bigger, brighter and faster. The rate scales with the view's
 // width, so a wide view (the open iPhone Duo) gets the same density as a
 // phone. Flakes are white in Dark Mode and an icy blue in Light Mode, where
 // white would vanish against a light background.
+//
+// A snowfall view that hosts drifts (Holiday Snow's) also lets the near
+// flakes land on the snow drifts in its window (ApolloSnowDrift), shows the
+// snowballs a finger knocks off them, and takes the touches on their snow.
 //
 // Snow cap: a CAShapeLayer path (mounds along the top, draped over both
 // corners, a few drips down the face) filled with a white-to-ice gradient and a
@@ -19,75 +22,202 @@
 #import <QuartzCore/QuartzCore.h>
 
 #import "ApolloCommon.h"
+#import "ApolloSnowPrivate.h"
+
+// MARK: - Display links
+
+@interface ApolloSnowTicker : NSObject
+@property (nonatomic, weak) id<ApolloSnowTicking> owner;
+@end
+
+@implementation ApolloSnowTicker
+- (void)tick:(CADisplayLink *)link {
+    id<ApolloSnowTicking> owner = self.owner;
+    if (owner) {
+        [owner apollo_tick:link];
+    } else {
+        [link invalidate];
+    }
+}
+@end
+
+CADisplayLink *ApolloSnowMakeDisplayLink(id<ApolloSnowTicking> owner) {
+    // A display link retains its target, so it holds a weak go-between.
+    ApolloSnowTicker *ticker = [ApolloSnowTicker new];
+    ticker.owner = owner;
+    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:ticker selector:@selector(tick:)];
+    if (@available(iOS 15.0, *)) {
+        // Snow drifting at a few dozen points a second looks no smoother at 120.
+        link.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
+    }
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    return link;
+}
 
 // MARK: - Flake images
 
-static CGImageRef ApolloSnowDotImage(void) {
-    static UIImage *image;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        // A soft round flake: solid in the middle, feathered at the edge.
-        CGSize size = CGSizeMake(10, 10);
-        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
-        image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-            CGFloat comps[] = { 1, 1, 1, 1,   1, 1, 1, 0.85,   1, 1, 1, 0 };
-            CGFloat locs[] = { 0, 0.45, 1 };
-            CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, locs, 3);
-            CGPoint c = CGPointMake(size.width / 2, size.height / 2);
-            CGContextDrawRadialGradient(ctx.CGContext, gradient, c, 0, c, size.width / 2, 0);
-            CGGradientRelease(gradient);
-            CGColorSpaceRelease(space);
-        }];
-    });
-    return image.CGImage;
+static const NSInteger kApolloSnowFlakeShapes = 6;
+
+static UIColor *ApolloSnowFlakeColor(BOOL icy) {
+    return icy ? [UIColor colorWithRed:0.58 green:0.72 blue:0.89 alpha:1.0] : UIColor.whiteColor;
 }
 
-static CGImageRef ApolloSnowStarImage(void) {
-    static UIImage *image;
+// A few lumpy dots, each a rounded polygon with uneven corners, so the flakes
+// don't all look stamped from one circle.
+static NSArray *ApolloSnowFlakeImages(BOOL icy) {
+    static NSArray *white, *blue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        // A six-armed flake, each arm with one pair of short branches.
-        CGSize size = CGSizeMake(20, 20);
-        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
-        image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            CGContextRef cg = ctx.CGContext;
-            CGContextSetStrokeColorWithColor(cg, UIColor.whiteColor.CGColor);
-            CGContextSetLineWidth(cg, 1.5);
-            CGContextSetLineCap(cg, kCGLineCapRound);
-            CGContextTranslateCTM(cg, size.width / 2, size.height / 2);
-            for (int arm = 0; arm < 6; arm++) {
-                CGContextMoveToPoint(cg, 0, 0);
-                CGContextAddLineToPoint(cg, 0, -8.5);
-                CGContextMoveToPoint(cg, 0, -5.0);
-                CGContextAddLineToPoint(cg, -2.6, -7.4);
-                CGContextMoveToPoint(cg, 0, -5.0);
-                CGContextAddLineToPoint(cg, 2.6, -7.4);
-                CGContextRotateCTM(cg, M_PI / 3.0);
+        NSMutableArray *whites = [NSMutableArray array], *blues = [NSMutableArray array];
+        uint32_t state = 0x5EED;
+        CGSize size = CGSizeMake(8, 8);
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = MAX(2.0, UIScreen.mainScreen.scale);
+        for (NSInteger shape = 0; shape < kApolloSnowFlakeShapes; shape++) {
+            NSInteger corners = 6 + shape % 3;
+            CGPoint points[8];
+            for (NSInteger i = 0; i < corners; i++) {
+                state = state * 1664525u + 1013904223u;
+                CGFloat jitter = (CGFloat)(state >> 8) / (CGFloat)(1u << 24);
+                CGFloat angle = 2.0 * M_PI * i / corners;
+                CGFloat radius = 3.6 * (0.74 + 0.26 * jitter);
+                points[i] = CGPointMake(4 + radius * cos(angle), 4 + radius * sin(angle));
             }
-            CGContextStrokePath(cg);
-        }];
+            // Through the midpoints, rounding each corner.
+            UIBezierPath *path = [UIBezierPath bezierPath];
+            CGPoint first = CGPointMake((points[0].x + points[1].x) / 2, (points[0].y + points[1].y) / 2);
+            [path moveToPoint:first];
+            for (NSInteger i = 1; i <= corners; i++) {
+                CGPoint corner = points[i % corners], next = points[(i + 1) % corners];
+                [path addQuadCurveToPoint:CGPointMake((corner.x + next.x) / 2, (corner.y + next.y) / 2) controlPoint:corner];
+            }
+            [path closePath];
+            for (NSInteger tint = 0; tint < 2; tint++) {
+                UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+                UIImage *image = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+                    [ApolloSnowFlakeColor(tint == 1) setFill];
+                    [path fill];
+                }];
+                [(tint == 1 ? blues : whites) addObject:(__bridge id)image.CGImage];
+            }
+        }
+        white = whites;
+        blue = blues;
     });
-    return image.CGImage;
+    return icy ? blue : white;
+}
+
+// A snowball knocked off a drift: a round lump the drift's color.
+static CGImageRef ApolloSnowBallImage(BOOL icy) {
+    static UIImage *white, *blue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CGSize size = CGSizeMake(8, 8);
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = MAX(2.0, UIScreen.mainScreen.scale);
+        for (NSInteger tint = 0; tint < 2; tint++) {
+            // The drift's own colors (ApolloSnowDrift).
+            UIColor *color = tint == 1 ? [UIColor colorWithRed:0.86 green:0.9 blue:0.95 alpha:1.0]
+                                       : [UIColor colorWithWhite:0.87 alpha:1.0];
+            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+            UIImage *image = [renderer imageWithActions:^(__unused UIGraphicsImageRendererContext *ctx) {
+                [color setFill];
+                [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0.3, 0.3, 7.4, 7.4)] fill];
+            }];
+            if (tint == 1) blue = image; else white = image;
+        }
+    });
+    return (icy ? blue : white).CGImage;
 }
 
 // MARK: - Snowfall
 
-@interface ApolloSnowfallView : UIView
+// Flakes per second across a 390 pt wide view at density 1.
+static const CGFloat kApolloSnowFlakesPerSecond = 6.7;
+// How much a landing flake adds to a drift, in square points (more than the
+// flake: each stands for the fine snow falling with it).
+static const CGFloat kApolloSnowFlakeArea = 16.0;
+// Fine snow a drift gathers each second, in points, at density 1.
+static const CGFloat kApolloSnowFineRate = 3.5;
+// Only flakes at least this near land on a drift; the far ones pass in front.
+static const CGFloat kApolloSnowLandingDepth = 0.35;
+static const CGFloat kApolloSnowGravity = 1300.0;
+// Tilted on its side, a flake drifts sideways this many times as fast as it
+// falls (nearer, faster flakes the most), reaching that over about the second
+// constant (seconds) so the flakes swing round rather than snap.
+static const CGFloat kApolloSnowTiltCarry = 2.2;
+static const CGFloat kApolloSnowTiltEase = 0.4;
+// How far past the low side a tilt carries a flake before it comes back in
+// on the high one.
+static const CGFloat kApolloSnowWrapMargin = 12.0;
+static const NSUInteger kApolloSnowMaxBalls = 80;
+
+// A flake or a snowball.
+@interface ApolloSnowBit : NSObject {
+@public
+    CALayer *layer;
+    CGFloat x, y;          // where it is
+    CGFloat baseX;         // a flake: where it is before its sway
+    CGFloat carried;       // a flake: how far a tilt has carried it sideways
+    CGFloat vx, vy;        // points per second
+    CGFloat swayAmp, swayFreq, swayPhase;
+    CGFloat age;
+    CGFloat radius;
+    CGFloat depth;         // a flake: 0 far ... 1 near
+    CGFloat spin, angle;
+    NSInteger shape;
+    BOOL ball;
+}
 @end
+
+@implementation ApolloSnowBit
+@end
+
+@interface ApolloSnowfallView : UIView <ApolloSnowTicking, ApolloSnowTiltWatching>
+- (void)apollo_throwBallAt:(CGPoint)point velocity:(CGVector)velocity radius:(CGFloat)radius;
+- (BOOL)apollo_hostsDrifts;
+@end
+
+// The snowfall views hosting drifts, weak.
+static NSHashTable<ApolloSnowfallView *> *sApolloSnowHosts;
+
+// What a touch at point would reach with the snowfall views out of the way.
+static UIView *ApolloSnowViewUnder(UIView *snow, CGPoint point, UIEvent *event) {
+    for (UIView *sub in snow.window.subviews.reverseObjectEnumerator) {
+        if ([sub isKindOfClass:ApolloSnowfallView.class] || sub.hidden || sub.alpha < 0.01 || !sub.userInteractionEnabled) continue;
+        UIView *hit = [sub hitTest:[snow convertPoint:point toView:sub] withEvent:event];
+        if (hit) return hit;
+    }
+    return nil;
+}
+
+// A button floating over the content (not one in a scrolling list, which the
+// snow covers): a touch on it is meant for it, not the snow.
+static BOOL ApolloSnowIsFloatingControl(UIView *view) {
+    BOOL control = NO;
+    for (UIView *v = view; v; v = v.superview) {
+        if ([v isKindOfClass:UIScrollView.class]) return NO;
+        if ([v isKindOfClass:UIControl.class]) control = YES;
+    }
+    return control;
+}
 
 @implementation ApolloSnowfallView {
     BOOL _wanted;      // the owner asked for snow (ApolloSnowStartSnowfall)
-    BOOL _snowing;     // flakes are being emitted right now
-    CGFloat _density;  // birth-rate multiplier; 1 is the What's New sheet's
-}
-
-+ (Class)layerClass {
-    return [CAEmitterLayer class];
-}
-
-- (CAEmitterLayer *)apollo_emitter {
-    return (CAEmitterLayer *)self.layer;
+    BOOL _snowing;     // flakes are falling right now
+    BOOL _hostsDrifts;
+    BOOL _icy;
+    CGFloat _density;  // flake rate multiplier; 1 is the What's New sheet's
+    NSMutableArray<ApolloSnowBit *> *_flakes;
+    NSMutableArray<ApolloSnowBit *> *_balls;
+    NSMutableArray<CALayer *> *_spareLayers;
+    CADisplayLink *_link;
+    CFTimeInterval _lastTick;
+    CGFloat _spawnDebt;
+    CGFloat _fineClock;
+    CGFloat _tilt;     // the tilt the flakes are following, eased
+    uint32_t _rng;
+    NSMapTable<UITouch *, ApolloSnowDriftView *> *_touchDrifts;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -95,16 +225,17 @@ static CGImageRef ApolloSnowStarImage(void) {
     if (self) {
         self.backgroundColor = UIColor.clearColor;
         self.userInteractionEnabled = NO;
+        self.multipleTouchEnabled = YES;
         self.clipsToBounds = YES;
         self.isAccessibilityElement = NO;
         self.accessibilityElementsHidden = YES;
-        CAEmitterLayer *emitter = [self apollo_emitter];
-        // A 1pt-tall rectangle, not kCAEmitterLayerLine: a line emitter only
-        // spawned from its position rightward, leaving the left half bare.
-        emitter.emitterShape = kCAEmitterLayerRectangle;
-        emitter.emitterMode = kCAEmitterLayerVolume;
-        emitter.birthRate = 0;   // nothing until ApolloSnowStartSnowfall
         _density = 1.0;
+        _flakes = [NSMutableArray array];
+        _balls = [NSMutableArray array];
+        _spareLayers = [NSMutableArray array];
+        _touchDrifts = [NSMapTable strongToWeakObjectsMapTable];
+        _rng = arc4random() | 1u;
+        _icy = self.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
         // Reduce Motion can be switched on while the sheet is up; stop then,
         // and start again if it's switched back off.
         [NSNotificationCenter.defaultCenter addObserver:self
@@ -117,82 +248,254 @@ static CGImageRef ApolloSnowStarImage(void) {
 
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
+    [_link invalidate];
 }
 
-- (UIColor *)apollo_flakeColor {
-    // White reads on the dark sheet; on the light one it would disappear, so
-    // the flakes turn a pale icy blue there.
-    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    return dark ? [UIColor colorWithWhite:1.0 alpha:0.85]
-                : [UIColor colorWithRed:0.58 green:0.72 blue:0.89 alpha:0.85];
+- (CGFloat)apollo_random {
+    _rng = _rng * 1664525u + 1013904223u;
+    return (CGFloat)(_rng >> 8) / (CGFloat)(1u << 24);
 }
 
-- (CAEmitterCell *)apollo_cellNamed:(NSString *)name image:(CGImageRef)image {
-    CAEmitterCell *cell = [CAEmitterCell emitterCell];
-    cell.name = name;
-    cell.contents = (__bridge id)image;
-    cell.contentsScale = UIScreen.mainScreen.scale;
-    cell.color = [self apollo_flakeColor].CGColor;
-    cell.alphaRange = 0.3;
-    cell.lifetime = 40;   // long enough to cross an iPad-tall window
-    cell.emissionLongitude = M_PI_2;     // straight down (+y)
-    cell.emissionRange = M_PI / 12;
-    return cell;
+- (BOOL)apollo_hostsDrifts {
+    return _hostsDrifts;
 }
 
-- (void)apollo_installCells {
-    CAEmitterCell *left = [self apollo_cellNamed:@"dotLeft" image:ApolloSnowDotImage()];
-    left.birthRate = 2.8;
-    left.velocity = 30;
-    left.velocityRange = 14;
-    left.yAcceleration = 2.5;
-    left.xAcceleration = -1.4;
-    left.scale = 0.5;
-    left.scaleRange = 0.3;
-
-    CAEmitterCell *right = [self apollo_cellNamed:@"dotRight" image:ApolloSnowDotImage()];
-    right.birthRate = 2.8;
-    right.velocity = 30;
-    right.velocityRange = 14;
-    right.yAcceleration = 2.5;
-    right.xAcceleration = 1.4;
-    right.scale = 0.5;
-    right.scaleRange = 0.3;
-
-    CAEmitterCell *star = [self apollo_cellNamed:@"star" image:ApolloSnowStarImage()];
-    star.birthRate = 1.1;
-    star.velocity = 24;
-    star.velocityRange = 8;
-    star.yAcceleration = 1.5;
-    star.scale = 0.55;
-    star.scaleRange = 0.18;
-    star.spinRange = 1.4;
-
-    [self apollo_emitter].emitterCells = @[ left, right, star ];
+- (void)apollo_setHostsDrifts:(BOOL)hosts {
+    _hostsDrifts = hosts;
+    self.userInteractionEnabled = hosts;
+    if (!sApolloSnowHosts) sApolloSnowHosts = [NSHashTable weakObjectsHashTable];
+    if (hosts) {
+        [sApolloSnowHosts addObject:self];
+    } else {
+        [sApolloSnowHosts removeObject:self];
+    }
 }
 
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    // Emitter geometry only (no Auto Layout inputs): keep the line spanning the
-    // top edge after folds, rotations and detent changes, and scale the birth
-    // rate so wider sheets snow as densely as a phone-width one.
-    CGRect bounds = self.bounds;
+// MARK: Running
+
+- (void)apollo_run {
+    if (!self.window) return;
+    if (!_link) _link = ApolloSnowMakeDisplayLink(self);
+    if (_link.paused) _lastTick = 0;
+    _link.paused = NO;
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) {
+        _link.paused = YES;
+        _lastTick = 0;
+        return;
+    }
+    if (_snowing) ApolloSnowTiltWatch(self);
+    if (_snowing || _flakes.count || _balls.count) [self apollo_run];
+}
+
+- (BOOL)apollo_wantsTilt {
+    return _snowing && self.window && !self.hidden && self.alpha > 0.01;
+}
+
+- (CALayer *)apollo_takeLayer {
+    CALayer *layer = _spareLayers.lastObject;
+    if (layer) {
+        [_spareLayers removeLastObject];
+        layer.hidden = NO;
+        return layer;
+    }
+    layer = [CALayer layer];
+    // Moved every frame: no implicit animations to look up.
+    NSNull *none = NSNull.null;
+    layer.actions = @{ @"position": none, @"bounds": none, @"transform": none, @"contents": none,
+                       @"opacity": none, @"hidden": none };
+    layer.contentsScale = UIScreen.mainScreen.scale;
+    [self.layer addSublayer:layer];
+    return layer;
+}
+
+- (void)apollo_recycle:(ApolloSnowBit *)bit {
+    bit->layer.hidden = YES;
+    [_spareLayers addObject:bit->layer];
+    bit->layer = nil;
+}
+
+- (CGFloat)apollo_flakesPerSecond {
+    return kApolloSnowFlakesPerSecond * _density * MAX(0.6, CGRectGetWidth(self.bounds) / 390.0);
+}
+
+// A new flake, as if it had been falling for `age` seconds. NO if that would
+// already have taken it past the bottom.
+- (BOOL)apollo_spawnFlakeAged:(CGFloat)age {
+    CGSize size = self.bounds.size;
+    if (size.width < 1 || size.height < 1) return NO;
+    ApolloSnowBit *bit = [ApolloSnowBit new];
+    bit->depth = pow([self apollo_random], 0.8);
+    bit->radius = 0.6 + 1.1 * bit->depth + 0.2 * [self apollo_random];
+    bit->vy = 18.0 + 34.0 * bit->depth + 8.0 * [self apollo_random];
+    bit->swayAmp = (2.0 + 10.0 * [self apollo_random]) * (0.4 + 0.6 * bit->depth);
+    bit->swayFreq = 0.4 + 0.9 * [self apollo_random];
+    bit->swayPhase = 2.0 * M_PI * [self apollo_random];
+    bit->vx = ([self apollo_random] - 0.5) * 8.0;
+    bit->baseX = size.width * (-0.05 + 1.1 * [self apollo_random]);
+    bit->spin = ([self apollo_random] - 0.5) * 1.6;
+    bit->angle = 2.0 * M_PI * [self apollo_random];
+    bit->shape = (NSInteger)([self apollo_random] * kApolloSnowFlakeShapes) % kApolloSnowFlakeShapes;
+    bit->age = age;
+    bit->y = -2.0 * bit->radius - 2.0 + bit->vy * age;
+    if (bit->y - bit->radius > size.height) return NO;
+    bit->x = bit->baseX + bit->vx * age + bit->swayAmp * sin(bit->swayFreq * age + bit->swayPhase);
+    CALayer *layer = [self apollo_takeLayer];
+    layer.contents = ApolloSnowFlakeImages(_icy)[bit->shape];
+    layer.bounds = CGRectMake(0, 0, bit->radius * 2.0, bit->radius * 2.0);
+    layer.opacity = (float)(0.3 + 0.55 * bit->depth);
+    bit->layer = layer;
+    [self apollo_place:bit];
+    [_flakes addObject:bit];
+    return YES;
+}
+
+- (void)apollo_place:(ApolloSnowBit *)bit {
+    bit->layer.position = CGPointMake(bit->x, bit->y);
+    if (!bit->ball) bit->layer.affineTransform = CGAffineTransformMakeRotation(bit->angle);
+}
+
+- (void)apollo_throwBallAt:(CGPoint)point velocity:(CGVector)velocity radius:(CGFloat)radius {
+    if (!self.window || self.hidden) return;
+    if (_balls.count >= kApolloSnowMaxBalls) return;
+    ApolloSnowBit *bit = [ApolloSnowBit new];
+    bit->ball = YES;
+    bit->x = point.x;
+    bit->y = point.y;
+    bit->vx = velocity.dx;
+    bit->vy = velocity.dy;
+    bit->radius = MAX(0.6, radius);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    CAEmitterLayer *emitter = [self apollo_emitter];
-    emitter.emitterPosition = CGPointMake(CGRectGetMidX(bounds), -12);
-    emitter.emitterSize = CGSizeMake(CGRectGetWidth(bounds) * 1.1, 1);
-    emitter.birthRate = _snowing ? (float)(_density * MAX(0.6, CGRectGetWidth(bounds) / 390.0)) : 0;
+    CALayer *layer = [self apollo_takeLayer];
+    layer.contents = (__bridge id)ApolloSnowBallImage(_icy);
+    // A lump, not a perfect circle.
+    CGFloat squash = 0.86 + 0.14 * ((CGFloat)arc4random_uniform(1000) / 1000.0);
+    layer.bounds = CGRectMake(0, 0, bit->radius * 2.0, bit->radius * 2.0 * squash);
+    layer.opacity = 1;
+    layer.affineTransform = CGAffineTransformIdentity;
+    bit->layer = layer;
+    [self apollo_place:bit];
     [CATransaction commit];
+    [_balls addObject:bit];
+    [self apollo_run];
+}
+
+// Lands bit on whichever drift it has reached. YES if it did.
+- (BOOL)apollo_land:(ApolloSnowBit *)bit spots:(const ApolloSnowDriftSpot *)spots count:(NSInteger)count {
+    for (NSInteger i = 0; i < count; i++) {
+        CGFloat x = bit->x - spots[i].origin.x, y = bit->y - spots[i].origin.y;
+        CGFloat surface = [spots[i].drift apollo_surfaceYAtX:x];
+        if (isnan(surface) || y < surface - bit->radius * 0.3 || y > surface + 5.0) continue;
+        // A snowball lands as about its own size, so the few a cut throws
+        // up don't fill it back in.
+        CGFloat area = bit->ball ? M_PI * bit->radius * bit->radius * 0.8
+                                 : kApolloSnowFlakeArea * (0.6 + 0.8 * bit->depth);
+        [spots[i].drift apollo_landAtX:x area:area];
+        return YES;
+    }
+    return NO;
+}
+
+- (void)apollo_tick:(CADisplayLink *)link {
+    CFTimeInterval now = link.timestamp;
+    CGFloat dt = _lastTick > 0 ? (CGFloat)(now - _lastTick) : (CGFloat)1.0 / 60.0;
+    _lastTick = now;
+    // A stall (a busy main thread) doesn't send flakes leaping.
+    dt = MIN(MAX(dt, 0.0), 0.05);
+    CGSize size = self.bounds.size;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (_snowing) {
+        _spawnDebt += [self apollo_flakesPerSecond] * dt;
+        while (_spawnDebt >= 1.0) {
+            [self apollo_spawnFlakeAged:0];
+            _spawnDebt -= 1.0;
+        }
+    }
+    ApolloSnowDriftSpot spots[16];
+    NSInteger spotCount = _hostsDrifts && !self.hidden ? ApolloSnowDriftsOpenToSnow(self, spots, 16) : 0;
+
+    // The flakes lean with the phone, easing into each new tilt.
+    CGFloat tilt = _flakes.count ? ApolloSnowTiltAlong(self) : 0;
+    _tilt += (tilt - _tilt) * MIN(1.0, dt / kApolloSnowTiltEase);
+    CGFloat span = size.width + 2.0 * kApolloSnowWrapMargin;
+    for (NSInteger i = (NSInteger)_flakes.count - 1; i >= 0; i--) {
+        ApolloSnowBit *bit = _flakes[(NSUInteger)i];
+        bit->age += dt;
+        bit->y += bit->vy * dt;
+        bit->carried += _tilt * kApolloSnowTiltCarry * bit->vy * dt;
+        bit->x = bit->baseX + bit->carried + bit->vx * bit->age + bit->swayAmp * sin(bit->swayFreq * bit->age + bit->swayPhase);
+        // Carried out the low side, it comes back in on the high one.
+        if (_tilt < 0 && bit->x < -kApolloSnowWrapMargin) {
+            bit->baseX += span;
+            bit->x += span;
+        } else if (_tilt > 0 && bit->x > size.width + kApolloSnowWrapMargin) {
+            bit->baseX -= span;
+            bit->x -= span;
+        }
+        bit->angle += bit->spin * dt;
+        BOOL gone = bit->y - bit->radius > size.height + 2.0;
+        if (!gone && spotCount && bit->depth >= kApolloSnowLandingDepth) gone = [self apollo_land:bit spots:spots count:spotCount];
+        if (gone) {
+            [self apollo_recycle:bit];
+            [_flakes removeObjectAtIndex:(NSUInteger)i];
+            continue;
+        }
+        [self apollo_place:bit];
+    }
+
+    for (NSInteger i = (NSInteger)_balls.count - 1; i >= 0; i--) {
+        ApolloSnowBit *bit = _balls[(NSUInteger)i];
+        bit->age += dt;
+        bit->vy += kApolloSnowGravity * dt;
+        bit->vx *= (1.0 - MIN(1.0, 0.8 * dt));
+        bit->x += bit->vx * dt;
+        bit->y += bit->vy * dt;
+        BOOL gone = bit->y - bit->radius > size.height + 2.0 || bit->x < -30.0 || bit->x > size.width + 30.0;
+        // Falling again (and clear of where it was thrown from): it can land.
+        if (!gone && spotCount && bit->vy > 0 && bit->age > 0.08) gone = [self apollo_land:bit spots:spots count:spotCount];
+        if (gone) {
+            [self apollo_recycle:bit];
+            [_balls removeObjectAtIndex:(NSUInteger)i];
+            continue;
+        }
+        [self apollo_place:bit];
+    }
+
+    // The fine snow falling with the flakes builds up the drifts it can reach.
+    if (_snowing && spotCount) {
+        _fineClock += dt;
+        if (_fineClock >= 0.25) {
+            CGFloat depth = kApolloSnowFineRate * _density * _fineClock;
+            for (NSInteger i = 0; i < spotCount; i++) [spots[i].drift apollo_addFineSnow:depth];
+            _fineClock = 0;
+        }
+    }
+    [CATransaction commit];
+
+    if (!_snowing && !_flakes.count && !_balls.count) {
+        _link.paused = YES;
+        _lastTick = 0;
+    }
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
     if (![self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previous]) return;
-    CGColorRef color = [self apollo_flakeColor].CGColor;
-    for (CAEmitterCell *cell in [self apollo_emitter].emitterCells) {
-        [[self apollo_emitter] setValue:(__bridge id)color forKeyPath:[NSString stringWithFormat:@"emitterCells.%@.color", cell.name]];
-    }
+    BOOL icy = self.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
+    if (icy == _icy) return;
+    _icy = icy;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    NSArray *images = ApolloSnowFlakeImages(icy);
+    for (ApolloSnowBit *bit in _flakes) bit->layer.contents = images[bit->shape];
+    for (ApolloSnowBit *bit in _balls) bit->layer.contents = (__bridge id)ApolloSnowBallImage(icy);
+    [CATransaction commit];
 }
 
 - (void)apollo_startSnowing {
@@ -209,21 +512,26 @@ static CGImageRef ApolloSnowStarImage(void) {
         return;
     }
     _snowing = YES;
-    [self apollo_installCells];
-    // beginTime is in the superlayer's clock. The emitter's own clock already
-    // carries the previous beginTime, so converting into it would push a
-    // restart (Reduce Motion switched back off) far into the past.
-    CAEmitterLayer *emitter = [self apollo_emitter];
-    emitter.beginTime = [emitter.superlayer convertTime:CACurrentMediaTime() fromLayer:nil] - secondsIn;
-    [self setNeedsLayout];
-    [self layoutIfNeeded];
-    ApolloLog(@"[Snow] Snowfall started across %.0fx%.0f (birth rate x%.2f)",
-              CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds), emitter.birthRate);
+    _spawnDebt = 0;
+    _fineClock = 0;
+    ApolloSnowTiltWatch(self);
+    // The flakes that would be on their way down by now.
+    NSInteger already = (NSInteger)lround([self apollo_flakesPerSecond] * secondsIn);
+    NSInteger shown = 0;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (NSInteger i = 0; i < already; i++) {
+        if ([self apollo_spawnFlakeAged:(CGFloat)secondsIn * [self apollo_random]]) shown++;
+    }
+    [CATransaction commit];
+    [self apollo_run];
+    ApolloLog(@"[Snow] Snowfall started across %.0fx%.0f (%.1f flakes/s, %ld already falling, %@)",
+              CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds), [self apollo_flakesPerSecond], (long)shown,
+              _hostsDrifts ? @"lands on drifts" : @"no drifts");
 }
 
 - (void)apollo_setDensity:(CGFloat)density {
     _density = MAX(0.0, density);
-    [self setNeedsLayout];
 }
 
 // A flake crosses a phone-tall view in under 20 s and an open iPhone Duo in
@@ -235,17 +543,20 @@ static CGImageRef ApolloSnowStarImage(void) {
     [self apollo_startSnowingSecondsIn:30.0];
 }
 
-// Stops and clears the flakes already falling, not just new ones.
+// Stops and clears the flakes already falling, not just new ones. Snowballs
+// in the air finish their fall.
 - (void)apollo_clearSnow {
     _snowing = NO;
-    CAEmitterLayer *emitter = [self apollo_emitter];
-    emitter.birthRate = 0;
-    emitter.emitterCells = nil;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (ApolloSnowBit *bit in _flakes) [self apollo_recycle:bit];
+    [_flakes removeAllObjects];
+    [CATransaction commit];
 }
 
 - (void)apollo_stopSnowing {
     _wanted = NO;
-    if (_snowing) [self apollo_clearSnow];
+    if (_snowing || _flakes.count) [self apollo_clearSnow];
 }
 
 - (void)apollo_reduceMotionChanged:(NSNotification *)note {
@@ -258,6 +569,67 @@ static CGImageRef ApolloSnowStarImage(void) {
     if (!_snowing) return;
     [self apollo_clearSnow];
     ApolloLog(@"[Snow] Snowfall stopped (Reduce Motion turned on)");
+}
+
+// MARK: Touches on drifts
+
+- (ApolloSnowDriftView *)apollo_driftAtPoint:(CGPoint)point {
+    ApolloSnowDriftSpot spots[16];
+    NSInteger count = ApolloSnowDriftsOpenToSnow(self, spots, 16);
+    for (NSInteger i = 0; i < count; i++) {
+        CGPoint inDrift = CGPointMake(point.x - spots[i].origin.x, point.y - spots[i].origin.y);
+        if ([spots[i].drift apollo_snowContainsPoint:inDrift]) return spots[i].drift;
+    }
+    return nil;
+}
+
+// Only touches on a drift's snow stop here; everything else passes through.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (!_hostsDrifts || self.hidden || !self.window || UIAccessibilityIsReduceMotionEnabled()) return nil;
+    if (![self apollo_driftAtPoint:point]) return nil;
+    if (ApolloSnowIsFloatingControl(ApolloSnowViewUnder(self, point, event))) return nil;
+    return self;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) {
+        ApolloSnowDriftView *drift = [self apollo_driftAtPoint:[touch locationInView:self]];
+        if (!drift) continue;
+        [_touchDrifts setObject:drift forKey:touch];
+        [drift apollo_touchBeganAt:[touch locationInView:drift] time:touch.timestamp];
+    }
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) {
+        ApolloSnowDriftView *drift = [_touchDrifts objectForKey:touch];
+        if (!drift) continue;
+        // Every sample since the last frame, so a quick swipe cuts a clean
+        // groove rather than a row of holes.
+        // They end where the touch is now; samples that don't are left over
+        // from another touch (a reused event) and would replay its path.
+        NSArray<UITouch *> *samples = [event coalescedTouchesForTouch:touch];
+        CGPoint now = [touch locationInView:drift], last = [samples.lastObject locationInView:drift];
+        if (!samples.count || hypot(now.x - last.x, now.y - last.y) > 0.5) samples = @[ touch ];
+        for (UITouch *sample in samples) {
+            [drift apollo_touchMovedTo:[sample locationInView:drift] time:sample.timestamp];
+        }
+    }
+}
+
+- (void)apollo_endTouches:(NSSet<UITouch *> *)touches {
+    for (UITouch *touch in touches) {
+        [[_touchDrifts objectForKey:touch] apollo_touchEnded];
+        [_touchDrifts removeObjectForKey:touch];
+    }
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self apollo_endTouches:touches];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self apollo_endTouches:touches];
 }
 
 @end
@@ -290,21 +662,23 @@ void ApolloSnowRefillSnowfall(UIView *snowfallView) {
     }
 }
 
+void ApolloSnowSetSnowfallHostsDrifts(UIView *snowfallView, BOOL hosts) {
+    if ([snowfallView isKindOfClass:[ApolloSnowfallView class]]) {
+        [(ApolloSnowfallView *)snowfallView apollo_setHostsDrifts:hosts];
+    }
+}
+
+void ApolloSnowThrowSnowball(UIView *view, CGPoint point, CGVector velocity, CGFloat radius) {
+    UIWindow *window = view.window;
+    if (!window) return;
+    for (ApolloSnowfallView *host in sApolloSnowHosts) {
+        if (host.window != window || host.hidden) continue;
+        [host apollo_throwBallAt:[view convertPoint:point toView:host] velocity:velocity radius:radius];
+        return;
+    }
+}
+
 // MARK: - Snow cap
-
-@interface ApolloSnowCapView : UIView
-- (instancetype)initWithCornerRadius:(CGFloat)cornerRadius rise:(CGFloat)rise inset:(CGFloat)inset seed:(uint32_t)seed;
-- (void)apollo_setTarget:(UIView *)target;
-- (UIView *)apollo_target;
-- (CGFloat)apollo_rise;
-- (CGFloat)apollo_inset;
-- (CGFloat)apollo_hang;
-- (void)apollo_setHang:(CGFloat)hang;
-@end
-
-// Extra room above the mound, so the highest lumps stay inside the cap's
-// bounds (the gradient fill only covers the bounds).
-static const CGFloat kApolloSnowCapHeadroom = 3.0;
 
 @implementation ApolloSnowCapView {
     CGFloat _cornerRadius;   // the target's corner radius; < 0 follows the target as a capsule
@@ -384,6 +758,8 @@ static CGFloat ApolloSnowCapRandom(uint32_t *state) {
 - (CGFloat)apollo_inset { return _inset; }
 - (CGFloat)apollo_hang { return _hang; }
 - (void)apollo_setHang:(CGFloat)hang { _hang = hang; }
+- (uint32_t)apollo_seed { return _seed; }
+- (CAGradientLayer *)apollo_fillLayer { return _fill; }
 
 // A capsule's radius is half its target's narrower side (its height on a bottom
 // bar, its width on a vertical rail), which changes as a tab bar minimizes.
@@ -570,6 +946,28 @@ static CGPoint ApolloSnowCapUnderside(CGPoint a, CGPoint b, CGPoint center, BOOL
     [CATransaction commit];
 }
 
+- (void)apollo_rebuildPath {
+    CGSize size = self.bounds.size;
+    if (size.width < 8 || size.height < 4) return;
+    CGFloat radius = [self apollo_currentCornerRadius];
+    _builtForSize = size;
+    _builtForRadius = radius;
+    UIBezierPath *path = [self apollo_pathForSize:size radius:radius];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    CGRect fill = CGRectMake(0, 0, MAX(4000.0, size.width), size.height);
+    _fill.frame = fill;
+    _shape.frame = fill;
+    _shape.path = path.CGPath;
+    self.layer.shadowPath = path.CGPath;
+    [CATransaction commit];
+}
+
+- (void)apollo_invalidatePath {
+    _builtForSize = CGSizeZero;
+    [self setNeedsLayout];
+}
+
 @end
 
 static ApolloSnowCapView *ApolloSnowMakeCapView(UIView *target, CGFloat cornerRadius, BOOL compact, uint32_t seed) {
@@ -585,6 +983,12 @@ static ApolloSnowCapView *ApolloSnowMakeCapView(UIView *target, CGFloat cornerRa
 
 UIView *ApolloSnowAddCap(UIView *target, UIView *container, CGFloat cornerRadius, BOOL compact, uint32_t seed) {
     ApolloSnowCapView *cap = ApolloSnowMakeCapView(target, cornerRadius, compact, seed);
+    ApolloSnowAttachCap(cap, target, container);
+    return cap;
+}
+
+void ApolloSnowAttachCap(ApolloSnowCapView *cap, UIView *target, UIView *container) {
+    [cap apollo_setTarget:target];
     CGFloat rise = [cap apollo_rise], inset = [cap apollo_inset], hang = [cap apollo_hang];
     if (container == target) {
         // Inside the target, sized by autoresizing: no constraint reaches
@@ -598,7 +1002,7 @@ UIView *ApolloSnowAddCap(UIView *target, UIView *container, CGFloat cornerRadius
         // pressed), whatever UIKit adds to it later, so the snow stays solid.
         cap.layer.zPosition = 1000;
         [target addSubview:cap];
-        return cap;
+        return;
     }
     cap.translatesAutoresizingMaskIntoConstraints = NO;
     [container addSubview:cap];
@@ -608,7 +1012,6 @@ UIView *ApolloSnowAddCap(UIView *target, UIView *container, CGFloat cornerRadius
         [cap.topAnchor constraintEqualToAnchor:target.topAnchor constant:-(rise + kApolloSnowCapHeadroom)],
         [cap.heightAnchor constraintEqualToConstant:rise + kApolloSnowCapHeadroom + hang],
     ]];
-    return cap;
 }
 
 UIView *ApolloSnowMakeFloatingCap(CGFloat cornerRadius, BOOL compact, uint32_t seed) {

@@ -1,13 +1,17 @@
 // Holiday Snow (Theme Manager > Reborn Themes > Holiday): light snowfall over
-// the whole app, as much of it as the page's slider asks for, and a
-// cap of snow on the tab bar (on the Duo, on the side rail's tabs), drawn by
-// ApolloSnow. Each has its own toggle, both default OFF.
+// the whole app, as much of it as the page's slider asks for, and a drift of
+// snow on the tab bar (on the Duo, on the side rail's tabs and its buttons)
+// that the snowfall piles up and a finger pushes along or knocks off, drawn
+// by ApolloSnow and ApolloSnowDrift. Each has its own toggle, both default OFF.
 //
-// The snowfall is one touch-through view per app window, raised with a large
-// zPosition so presented screens (added later as window subviews) stay under
-// it without re-ordering subviews. It pauses while fullscreen media, Gallery
-// View or a screen another process draws (pickers, share sheet, Mail, Safari)
-// is up, in Low Power Mode and, inside ApolloSnow, with Reduce Motion on.
+// The snowfall is one view per app window, raised with a large zPosition so
+// presented screens (added later as window subviews) stay under it without
+// re-ordering subviews. It's there while either is on: it also shows the
+// snowballs knocked off the drifts and takes the touches on their snow, and
+// lets every other touch through. Snow stops falling in Low Power Mode and,
+// inside ApolloSnow, with Reduce Motion on. The whole view goes while
+// fullscreen media, Gallery View or a screen another process draws (pickers,
+// share sheet, Mail, Safari) is up.
 
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
@@ -58,14 +62,18 @@ static Class sApolloHolidaySnowRailPlatterClass;
 // weak so a leaked count can't pin snow off.
 static NSHashTable *sApolloHolidaySnowPausingScreens;
 
+// Not count: a weak table still counts a screen that went away unannounced.
+static BOOL ApolloHolidaySnowPaused(void) {
+    return sApolloHolidaySnowPausingScreens.anyObject != nil;
+}
+
 static BOOL ApolloHolidaySnowShouldFall(void) {
     if (!sHolidaySnowfallEnabled) return NO;
     if (NSProcessInfo.processInfo.isLowPowerModeEnabled) return NO;
-    // Not count: a weak table still counts a screen that went away unannounced.
-    return sApolloHolidaySnowPausingScreens.anyObject == nil;
+    return !ApolloHolidaySnowPaused();
 }
 
-// The amount (0...1) as a birth-rate multiplier. The lower half is a straight
+// The amount (0...1) as a flake-rate multiplier. The lower half is a straight
 // line from nothing to the shipped density, so the slider's bottom fades out
 // rather than stopping short; the upper half bends upward so the top is a real
 // snowfall and the steps just above the middle stay small.
@@ -87,7 +95,8 @@ static BOOL ApolloHolidaySnowWindowEligible(UIWindow *window) {
 
 static void ApolloHolidaySnowSyncWindow(UIWindow *window) {
     UIView *snow = objc_getAssociatedObject(window, &kApolloHolidaySnowfallKey);
-    if (!sHolidaySnowfallEnabled || !ApolloHolidaySnowWindowEligible(window)) {
+    BOOL wanted = sHolidaySnowfallEnabled || sHolidaySnowCapEnabled;
+    if (!wanted || !ApolloHolidaySnowWindowEligible(window)) {
         if (snow) {
             ApolloSnowStopSnowfall(snow);
             [snow removeFromSuperview];
@@ -101,13 +110,14 @@ static void ApolloHolidaySnowSyncWindow(UIWindow *window) {
         snow.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         snow.layer.zPosition = 10000;
         ApolloSnowSetSnowfallDensity(snow, ApolloHolidaySnowDensity());
+        ApolloSnowSetSnowfallHostsDrifts(snow, YES);
         [window addSubview:snow];
         objc_setAssociatedObject(window, &kApolloHolidaySnowfallKey, snow, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         ApolloLog(@"[HolidaySnow] Snowfall added to %@", NSStringFromClass(window.class));
     }
     BOOL fall = ApolloHolidaySnowShouldFall();
     // Hidden as well as cleared, so nothing of it covers the photo picker.
-    snow.hidden = !fall;
+    snow.hidden = ApolloHolidaySnowPaused();
     if (fall) {
         ApolloSnowStartSnowfall(snow);
     } else {
@@ -293,7 +303,8 @@ static void ApolloHolidaySnowSyncMorph(UITabBar *bar, NSArray<UIView *> *platter
         ((UIView *)objc_getAssociatedObject(platter, &kApolloHolidaySnowPlatterCapKey)).alpha = 0;
     }
     if (!morph) {
-        morph = ApolloSnowMakeFloatingCap(-1, NO, kApolloHolidaySnowCapSeed);
+        // It shows each platter's own snow, so it morphs from one's to the other's.
+        morph = ApolloSnowMakeDriftMirror(-1);
         morph.layer.zPosition = 1000;
         [bar addSubview:morph];
         // Fit to the incoming platter first, so the outline has the mounds both
@@ -672,7 +683,7 @@ static BOOL ApolloHolidaySnowRailMenuLanded(UIView *pill) {
         UIView *cap = [self apollo_capForPill:pill];
         BOOL added = !cap;
         if (!cap) {
-            cap = ApolloSnowMakeFloatingCap(-1, NO, kApolloHolidaySnowCapSeed + 1 + (_capsMade++ % 3));
+            cap = ApolloSnowMakeFloatingDrift(-1, kApolloHolidaySnowCapSeed + 1 + (_capsMade++ % 3));
             [self addSubview:cap];
             [_caps addObject:cap];
             moved = YES;
@@ -932,7 +943,7 @@ static void ApolloHolidaySnowSyncTabBar(UITabBarController *controller) {
         UIView *cap = objc_getAssociatedObject(bar, &kApolloHolidaySnowCapKey);
         if (cap.superview != bar) {
             [cap removeFromSuperview];
-            cap = ApolloSnowAddCap(bar, bar, 0, NO, kApolloHolidaySnowCapSeed);
+            cap = ApolloSnowAddDrift(bar, bar, 0, kApolloHolidaySnowCapSeed);
             objc_setAssociatedObject(bar, &kApolloHolidaySnowCapKey, cap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             ApolloLog(@"[HolidaySnow] Tab bar cap added (classic bar)");
         }
@@ -960,7 +971,7 @@ static void ApolloHolidaySnowSyncTabBar(UITabBarController *controller) {
         for (UIView *platter in platters) {
             if (objc_getAssociatedObject(platter, &kApolloHolidaySnowPlatterCapKey)) continue;
             if (platter.bounds.size.height <= 0) continue;  // not laid out yet
-            UIView *cap = ApolloSnowAddCap(platter, platter, -1, NO, kApolloHolidaySnowCapSeed);
+            UIView *cap = ApolloSnowAddDrift(platter, platter, -1, kApolloHolidaySnowCapSeed);
             objc_setAssociatedObject(platter, &kApolloHolidaySnowPlatterCapKey, cap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [capped addObject:platter];
             ApolloLog(@"[HolidaySnow] Tab bar cap added (%.0fx%.0f)",
@@ -993,7 +1004,7 @@ static void ApolloHolidaySnowSyncTabBar(UITabBarController *controller) {
     [cap removeFromSuperview];
     // The narrow rail still gets the full-size mound, so its top is piled with
     // snow that drapes well down its sides.
-    cap = ApolloSnowAddCap(rail, rail, -1, NO, kApolloHolidaySnowCapSeed);
+    cap = ApolloSnowAddDrift(rail, rail, -1, kApolloHolidaySnowCapSeed);
     objc_setAssociatedObject(bar, &kApolloHolidaySnowCapKey, cap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ApolloLog(@"[HolidaySnow] Rail cap added (%.0fx%.0f)", CGRectGetWidth(rail.bounds), CGRectGetHeight(rail.bounds));
 }
@@ -1192,39 +1203,17 @@ static UITabBar *ApolloHolidaySnowBarForPlatter(UIView *platter) {
 %end
 %end
 
-// Resuming waits a main-queue turn and brings the snowfall back as a new view:
-// a stopped emitter restarted inside a screen's own dismissal (Done in Post &
-// Comments' Full Screen), and now and then a turn later too (back from Gallery
-// View), never drew another flake, whatever was set on it later.
-static BOOL sApolloHolidaySnowResumeQueued;
-
-static void ApolloHolidaySnowQueueResume(void) {
-    if (sApolloHolidaySnowResumeQueued) return;
-    sApolloHolidaySnowResumeQueued = YES;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        sApolloHolidaySnowResumeQueued = NO;
-        if (!sHolidaySnowfallEnabled) return;
-        if (ApolloHolidaySnowShouldFall()) {
-            for (UIWindow *window in ApolloAllWindows()) {
-                [objc_getAssociatedObject(window, &kApolloHolidaySnowfallKey) removeFromSuperview];
-                objc_setAssociatedObject(window, &kApolloHolidaySnowfallKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            }
-        }
-        ApolloHolidaySnowSyncAllWindows();
-    });
-}
-
 %group ApolloHolidaySnowMedia
 %hook _TtC6Apollo21MediaViewerController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     [sApolloHolidaySnowPausingScreens addObject:(id)self];
-    if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncAllWindows();
+    if (sHolidaySnowfallEnabled || sHolidaySnowCapEnabled) ApolloHolidaySnowSyncAllWindows();
 }
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     [sApolloHolidaySnowPausingScreens removeObject:(id)self];
-    if (sHolidaySnowfallEnabled) ApolloHolidaySnowQueueResume();
+    if (sHolidaySnowfallEnabled || sHolidaySnowCapEnabled) ApolloHolidaySnowSyncAllWindows();
 }
 %end
 %end
@@ -1271,7 +1260,7 @@ static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
     %orig;
     if (!ApolloHolidaySnowPausesForController(self)) return;
     [sApolloHolidaySnowPausingScreens addObject:self];
-    if (!sHolidaySnowfallEnabled) return;
+    if (!sHolidaySnowfallEnabled && !sHolidaySnowCapEnabled) return;
     ApolloLog(@"[HolidaySnow] Paused for %@", NSStringFromClass([self class]));
     ApolloHolidaySnowSyncAllWindows();
 }
@@ -1279,9 +1268,9 @@ static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
     %orig;
     if (!ApolloHolidaySnowPausesForController(self)) return;
     [sApolloHolidaySnowPausingScreens removeObject:self];
-    if (!sHolidaySnowfallEnabled) return;
+    if (!sHolidaySnowfallEnabled && !sHolidaySnowCapEnabled) return;
     ApolloLog(@"[HolidaySnow] Resumed after %@", NSStringFromClass([self class]));
-    ApolloHolidaySnowQueueResume();
+    ApolloHolidaySnowSyncAllWindows();
 }
 %end
 %end
@@ -1315,7 +1304,7 @@ static BOOL ApolloHolidaySnowPausesForController(UIViewController *controller) {
                     usingBlock:^(__unused NSNotification *note) { ApolloHolidaySnowRefresh(); }];
     [center addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:main
                     usingBlock:^(NSNotification *note) {
-        if (sHolidaySnowfallEnabled) ApolloHolidaySnowSyncWindow(note.object);
+        if (sHolidaySnowfallEnabled || sHolidaySnowCapEnabled) ApolloHolidaySnowSyncWindow(note.object);
     }];
     [center addObserverForName:UISceneDidActivateNotification object:nil queue:main
                     usingBlock:^(__unused NSNotification *note) {
