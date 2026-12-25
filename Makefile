@@ -91,6 +91,8 @@ ApolloReborn_FILES = \
     $(SRC_DIR)/ApolloWhatsNewSnow.m \
     $(SRC_DIR)/ApolloWhatsNewChristmas.m \
     $(SRC_DIR)/ApolloSnow.m \
+    $(SRC_DIR)/ApolloSnowDrift.m \
+    $(SRC_DIR)/ApolloSnowDriftModel.m \
     $(SRC_DIR)/ApolloHolidaySnow.xm \
     $(SRC_DIR)/ApolloRebornThemes.m \
     $(SRC_DIR)/ApolloHolidayTheme.m \

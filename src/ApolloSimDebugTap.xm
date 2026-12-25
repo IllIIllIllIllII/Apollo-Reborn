@@ -16,6 +16,7 @@
 #if APOLLO_SIM_BUILD
 
 #import "ApolloAccountCredentials.h"
+#import "ApolloSnow.h"
 #import "ApolloAccountSuspension.h"
 #import "ApolloAnimeLookupViewController.h"
 #import "ApolloAnimeTrackerMenu.h"
@@ -3680,6 +3681,13 @@ static void ApolloSimDebugTapNotification(CFNotificationCenterRef center, void *
             extern void ApolloDevvitDebugToggle(NSString *which, BOOL on);
             NSArray *parts = [[contents substringFromIndex:13] componentsSeparatedByString:@" "];
             if (parts.count >= 2) ApolloDevvitDebugToggle(parts[0], [parts[1] isEqualToString:@"on"]);
+            return;
+        }
+        // "snowtilt <-1...1>|off": tilt the Holiday Snow drifts as the phone
+        // would (gravity along the bar; positive slides right).
+        if ([contents hasPrefix:@"snowtilt "]) {
+            NSString *value = [[contents substringFromIndex:9] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            ApolloSnowDebugSetTilt([value isEqualToString:@"off"] ? NAN : value.doubleValue);
             return;
         }
         // "memwarn": simulate a memory warning in-process.
